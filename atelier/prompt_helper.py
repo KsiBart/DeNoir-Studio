@@ -69,6 +69,14 @@ HINTS = {
 }
 
 
+def chips() -> dict:
+    """Video's Camera and Motion chips for a prompt without the helper: {camera: [{value, label, suffix}], motion: [...]}.
+    Generate appends a chip's suffix to the prompt it sends (as Image's styles) and records the value as params.camera
+    or params.motion; the prompt box keeps what was typed. Sound has no plain suffix: it is a helper-only hint."""
+    return {k: [{"value": v, "label": v[:1].upper() + v[1:], "suffix": f", {words}"} for v, words in HINTS[k].items()]
+            for k in ("camera", "motion")}
+
+
 def check_hint(kind: str, hint) -> dict:
     """The hint as sent, or ValueError: only for video, only the fixed choices in HINTS."""
     if hint is None:

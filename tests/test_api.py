@@ -646,6 +646,16 @@ def test_style_chips_have_suffixes():
     assert all(s["suffix"].startswith(", ") and len(s["suffix"]) > 20 for s in styles)  # appended to the prompt as is
 
 
+def test_video_chips_match_the_helpers_hints():
+    from atelier import prompt_helper
+    chips = client.get("/api/prompts").json()["video_chips"]
+    assert set(chips) == {"camera", "motion"}  # Sound stays a helper-only hint
+    for key, row in chips.items():
+        assert [c["value"] for c in row] == list(prompt_helper.HINTS[key])  # the same values /api/prompts/enhance accepts
+        assert all(c["suffix"] == ", " + prompt_helper.HINTS[key][c["value"]] and c["label"][0].isupper() for c in row)
+    assert {"value": "slow push-in", "label": "Slow push-in", "suffix": ", a slow push-in towards the subject"} in chips["camera"]
+
+
 def test_presets_save_replace_delete_and_keep_your_file():
     from atelier import server
 
