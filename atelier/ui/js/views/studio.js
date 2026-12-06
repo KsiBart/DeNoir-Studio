@@ -2,7 +2,7 @@
 // selected result, the progress of the running job, and a strip of this kind's recent results.
 
 import { api, avatarOf, jobsOf, likeness, MAX_TEAM, screenOf, state, subscribe, teamOf } from "../store.js";
-import { button, didntFinish, errorCard, faceLockLine, faceLockNote, switchRow, icon, ICONS, kindLabel, likeness as inWords, modelName, openMenu, pill, player, resultToolbar, rovingFocus, statusLine, stopButton, trashResult, waitingIndex } from "../kit.js";
+import { button, didntFinish, errorCard, faceLockNote, switchRow, icon, ICONS, kindLabel, likeness as inWords, modelName, openMenu, pill, player, resultToolbar, rovingFocus, statusLine, stopButton, trashResult, waitingIndex } from "../kit.js";
 import { newAvatar, showAvatar } from "./avatars.js";
 import { duration, h, isVideo, lightbox, media, pct, toast } from "../ui.js";
 import { openCompare } from "./compare.js";
@@ -99,7 +99,21 @@ function resultActions(screen, job, index, onReuse, actions) {
     after: [pop],
     more: () => [a.large, "-", { ...a.refine, kbd: "⌘R" }, a.swap, !bg.offsetParent && a.bg, "-",
       a.fav, { ...a.finder, kbd: "⌥⌘R" }, a.copy && { ...a.copy, kbd: "⇧⌘C" }, !derived && a.reuse && { ...a.reuse, kbd: "⌘↑" }],
-    caption: [plainPrompt(p), modelName(job.model), p.width && p.height && `${p.width}×${p.height}`, seed != null && `seed ${seed}`, duration(job)].filter(Boolean) };
+    caption: derived ? derivedCaption(job, index) : [plainPrompt(p), modelName(job.model), p.width && p.height && `${p.width}×${p.height}`, seed != null && `seed ${seed}`, duration(job)].filter(Boolean) };
+}
+// R4 #84: a derived result says what was done and from what, in the R2 caption order:
+// "Extended to 21:9 · from “Cinematic photo…” · Qwen-Image 2.1 · 2389×1024 · 5 s"
+const pixelsSeen = new Map();
+function pixels(path) { // the file's own size: derived jobs carry no width or height
+  const el = h("span", {}, pixelsSeen.get(path) || "");
+  if (!pixelsSeen.has(path)) { const im = new Image(); im.onload = () => { pixelsSeen.set(path, `${im.naturalWidth}×${im.naturalHeight}`); el.textContent = pixelsSeen.get(path); }; im.src = `/outputs/${path.split("/").map(encodeURIComponent).join("/")}`; }
+  return el;
+}
+function derivedCaption(job, index) {
+  const p = job.params, src = p.extend ? p.source_prompt : p.prompt, cut = (t) => (t.length > 48 ? `${t.slice(0, 46).trimEnd()}…` : t);
+  const what = p.extend ? (p.extend.shape === "margin" ? "Extended on all sides" : `Extended to ${p.extend.shape}`)
+    : job.kind === "upscale" ? `Upscaled ×${p.scale_used || p.scale || 2}` : job.kind === "remove_background" ? "Background removed" : kindLabel(job.kind);
+  return [what, src && `from “${cut(plainPrompt({ ...p, prompt: src }))}”`, modelName(job.model), pixels(job.outputs[index] || ""), duration(job)].filter(Boolean);
 }
 // The lightbox's two groups (board 1-lightbox-details): the same words and icons as the result toolbar
 export function lightboxActions(job, index = 0, onGo) {
@@ -259,10 +273,10 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
       if (tools?.key !== toolKey) {
         const busy = sel.state === "running" || sel.state === "queued";
         const acts = resultActions(kind, sel, at, onReuse, actions);
-        const el = resultToolbar(sel, { index: at, ...acts, caption: look.caption?.(sel, at),
+        const el = resultToolbar(sel, { index: at, ...acts, caption: look.caption?.(sel, at) || acts.caption,
           trash: { run: () => trashResult(sel, at), disabled: busy, title: busy ? "Wait for the run to finish" : null } });
         // an avatar's result gets the lock card (why, Try again, Show log); any other skipped lock the one-line note (R2 FaceFusion)
-        const lockNote = lockCard(sel, at) || faceLockLine(sel) || look.note?.(sel); // look.note: a screen's own line (Video: a long video stopped early)
+        const lockNote = lockCard(sel, at) || look.note?.(sel); // look.note: a screen's own line (Video: a long video stopped early)
         if (lockNote) el.insertBefore(lockNote, el.querySelector(".result-acts"));
         shown.els[0].oncontextmenu = (e) => { e.preventDefault(); el.querySelector("[aria-haspopup=menu]").openAt(e.clientX, e.clientY); };
         tools = { key: toolKey, el, job: sel, index: at, more: acts.more };
@@ -323,7 +337,7 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
             h("span", {}, j.state === "queued" ? "Queued" : loading(j) != null ? ["Loading", h("small", {}, pct(loading(j)))] : pct(j.progress)), tile?.(j).info)] : [];
         // one tile per run: several images stack, a run still rendering shows its progress on top
         return [h("div", { class: `thumb${j.outputs.length > 1 ? " stack" : ""}${j.id === sel?.id ? " sel" : ""}${j.kind === "remove_background" ? " cutout" : ""}`,
-          title: look.meta || j.outputs.length > 1 ? [j.params.prompt, `${ago(j.finished || j.created)}${ago(j.finished || j.created) === "now" ? "" : " ago"}`, !look.meta && shortModel(j.model)].filter(Boolean).join(" · ") : j.params.prompt || "",
+          title: [j.params.prompt, `${ago(j.finished || j.created)}${ago(j.finished || j.created) === "now" ? "" : " ago"}`, modelName(j.model)].filter(Boolean).join(" · "), // the model whole here and in the caption, never cut on the tile (R4 #33)
           role: "option", "aria-selected": String(j.id === sel?.id), "data-id": j.id, "aria-label": tile?.(j).label || j.params.prompt || kindLabel(j.kind),
           onclick: pick, ondblclick: () => lightbox(j, { onReuse, index: 0 }) },
           thumb(j.outputs[0]),
@@ -331,13 +345,14 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
           tile && tile(j).info,
           badge(j),
           // the bottom row: age · model; on a run of several the 28 px "Compare n" button takes the row instead (G2)
-          h("span", { class: "thumb-foot" }, !tile && !busy && h("span", { class: "badge meta" }, look.meta?.(j) || `${ago(j.finished || j.created)} · ${shortModel(j.model)}`)),
+          h("span", { class: "thumb-foot" }, !busy && h("span", { class: "badge meta" }, look.meta?.(j) || ago(j.finished || j.created))),
           j.outputs.length > 1 && (busy ? h("span", { class: "count" }, j.outputs.length)
             : button("secondary", `Compare ${j.outputs.length}`, { compact: true, cls: "compare-btn", title: "Compare this run's images side by side", onClick: (e) => { e.stopPropagation(); openCompare(j); } })),
           busy && h("span", { class: "live" }, pct(j.progress)))];
       }),
     );
     if (!strip.children.length && look.stripEmpty) strip.append(h("p", { class: "strip-empty" }, look.stripEmpty));
+    fade();
     rovingFocus(strip, ".thumb");
     if (refocus && strip.querySelector(`.thumb[data-id="${refocus}"]`)) {
       const t = strip.querySelector(`.thumb[data-id="${refocus}"]`);
@@ -346,6 +361,10 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
     }
   };
 
+  // a right-edge fade while more tiles sit past the edge (R4 #33)
+  const fade = () => strip.classList.toggle("more-right", strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 4);
+  strip.addEventListener("scroll", fade, { passive: true });
+  new ResizeObserver(fade).observe(strip);
   const off = subscribe((what) => {
     if (what?.finished?.kind === kind) {
       const j = what.finished;
@@ -380,15 +399,18 @@ const WEAK = 0.6; // the avatar card's own threshold (avatars.WEAK)
 export function badge(j) {
   const p = j.params, team = teamOf(p);
   if (!team.length) return p.edit_image ? h("span", { class: "badge" }, "Edited") : p.extend ? h("span", { class: "badge", title: p.prompt || "" }, "Extended")
-    : j.kind === "upscale" ? h("span", { class: "badge" }, `Upscaled ×${p.scale_used || p.scale || 2}`) : j.kind === "remove_background" ? h("span", { class: "badge" }, "No background") : null;
+    : j.kind === "upscale" ? h("span", { class: "badge" }, `Upscaled ×${p.scale_used || p.scale || 2}`)
+    : j.kind === "remove_background" ? h("span", { class: "badge badge-ic", title: "No background", "aria-label": "No background" }, icon("cutout")) : null;
   // each avatar with its lowest likeness over the run's outputs, in words: "Mira · Strong match"; the numbers in the tooltip
   const low = (id) => Math.min(...(j.outputs.length ? j.outputs : [0]).map((_, i) => likeness(p, i)[id]).filter((x) => x != null));
   const said = team.map((id) => [avatarOf(id)?.name || "Avatar", Number.isFinite(low(id)) ? inWords(low(id)) : null]);
   // amber with ⚠ when a picture's face was not locked or looks weak (under WEAK), so the bad one is found from the strip
   const skipped = j.state === "done" && j.outputs.some((_, i) => faceLockNote(j, i)), weak = team.some((id) => low(id) < WEAK);
   const tip = said.map(([n, w]) => `${n}: ${w ? w.title : "no likeness measured"}`).join("\n");
-  return h("span", { class: `badge${skipped || weak ? " badge-warn" : ""}`, title: skipped ? `${tip}\nFace not locked on ${j.outputs.length > 1 ? "a picture of this run" : "this picture"}` : tip },
-    (skipped || weak) && icon("alert"), said.flatMap(([n, w], i) => [i ? " · " : "", n, w && [" ", h("span", { class: `lk lk-${w.tone}` }, w.word)]]));
+  // a face and one coloured dot per person (green strong, amber partly, red not alike): words and names in the tooltip (R4 #33)
+  return h("span", { class: `badge badge-people${skipped || weak ? " badge-warn" : ""}`, title: skipped ? `${tip}\nFace not locked on ${j.outputs.length > 1 ? "a picture of this run" : "this picture"}` : tip,
+    "aria-label": said.map(([n, w]) => `${n}${w ? ` ${w.word.toLowerCase()}` : ""}`).join(", ") },
+    icon((skipped || weak) ? "alert" : "face"), said.map(([, w]) => h("i", { class: `lk-dot lk-${w ? w.tone : "neutral"}` })));
 }
 
 // A1: a picture (or clip) of an avatar whose face was not locked says so under it, with why and a way out. Older runs
@@ -396,7 +418,7 @@ export function badge(j) {
 const LOCK_WHY = [[/content check/i, "FaceFusion's content check refused it"], [/^no face found/i, "No face was found in the picture"],
   [/not enough memory/i, "There was not enough memory for FaceFusion"], [/was not found in the picture/i, null], [/./, "FaceFusion stopped before it finished"]];
 export function lockCard(job, index) {
-  if (!teamOf(job.params).length || job.state !== "done") return null;
+  if (job.state !== "done" && job.state !== "cancelled") return null; // every skipped lock gets this one card (R4 #37)
   const note = faceLockNote(job, index);
   if (!note) return null;
   const said = note.replace(/^Face not locked · /, ""), what = job.kind === "video" ? "clip" : "picture";
@@ -437,7 +459,7 @@ const INFO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12
 // A4: avatars still drawing or waiting for a check show dimmed with one word ("Drawing", "Check"); a click explains
 // instead of picking (tip), and they become pickable in place when ready
 let tipFor = null;
-export function avatarPicker(form, rebuild) {
+export function avatarPicker(form, rebuild, unit = "picture") { // unit: what one output is called on this screen ("clip" on Video, R4 #79)
   const ready = state.avatars.filter((a) => a.state === "ready");
   const waiting = state.avatars.filter((a) => a.state === "creating" || a.state === "draft");
   form.avatars = (form.avatars || []).filter((id) => ready.some((a) => a.id === id));
@@ -483,14 +505,15 @@ export function avatarPicker(form, rebuild) {
   }
   // one avatar: each picture its own expression (on unless switched off) and, if asked, its own hairstyle; switches that
   // say what they do (A4), hidden with two or three people
-  const mix = n === 1 && !form.edit_image && h("div", { class: "av-vary", role: "group", "aria-label": "Vary in each picture" },
-    switchRow({ label: "Vary expression", effect: "Each picture: a different expression and head angle", checked: form.vary_expression !== false, key: "vary_expression",
+  const mix = n === 1 && !form.edit_image && h("div", { class: "av-vary", role: "group", "aria-label": `Vary in each ${unit}` },
+    switchRow({ label: "Vary expression", effect: `Each ${unit}: a different expression and head angle`, checked: form.vary_expression !== false, key: "vary_expression",
       onChange: (on) => (form.vary_expression = on) }),
-    switchRow({ label: "Vary hairstyle", effect: "Each picture: a different hairstyle, same hair colour", checked: !!form.vary_hair, key: "vary_hair",
+    switchRow({ label: "Vary hairstyle", effect: `Each ${unit}: a different hairstyle, same hair colour`, checked: !!form.vary_hair, key: "vary_hair",
       onChange: (on) => (form.vary_hair = on) }));
   return h("div", { class: "avatar-pick" },
     h("div", { class: "av-lbl" }, h("span", {}, "People"),
-      h("small", {}, n ? `${n} of ${MAX_TEAM} · click again to remove` : ready.length ? `up to ${MAX_TEAM}, 2 work best` : "the same person in every picture")),
+      h("small", {}, n ? `${n} of ${MAX_TEAM} · click again to remove` : ready.length ? `up to ${MAX_TEAM}, 2 work best` : `the same person in every ${unit}`)),
+    // one row that scrolls sideways, "+ New" pinned at its end (R4 #80)
     h("div", { class: "av-picks", role: "group", "aria-label": "People" }, ready.map(face), waiting.map(notYet), add),
     tip, mix, lock);
 }
@@ -573,11 +596,6 @@ export function promptChips(kind, form, sizes, rebuild, { style = true, tries = 
 // The Generate button's label, with its shortcut inside
 export const goLabel = (btn, text) => { btn.replaceChildren(text, h("kbd", { "aria-hidden": "true" }, "⌘↩")); btn.setAttribute("aria-keyshortcuts", "Meta+Enter"); };
 
-// A model's short name for a result tile: "Qwen-Image 2.1" -> Qwen, "… Turbo" -> Turbo, "LTX-2.5" -> LTX, "SeedVR2 7B" -> SeedVR2
-export function shortModel(id) {
-  const words = (state.models.find((m) => m.id === id)?.name || id).split(" ");
-  return words.length > 1 && !/^[\d.]+[BM]?$/i.test(words.at(-1)) ? words.at(-1) : words[0].split("-")[0];
-}
 const ago = (t) => { const s = Date.now() / 1000 - t; return s < 60 ? "now" : s < 3600 ? `${(s / 60) | 0} min` : s < 86400 ? `${(s / 3600) | 0} h` : `${(s / 86400) | 0} d`; };
 export { ago };
 

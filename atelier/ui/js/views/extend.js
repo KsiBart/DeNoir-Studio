@@ -175,7 +175,7 @@ export function extendButton(job, index = 0) {
     close(true);
     try {
       const { name } = await api.useResult(job.id, index);
-      await api.submit("image", m, { image: name, extend: { shape: s }, prompt: text });
+      await api.submit("image", m, { image: name, extend: { shape: s }, prompt: text, source_prompt: job.params.prompt || null }); // source_prompt: only for the caption (R4 #84)
       toast(s === "margin" ? "Extending on all sides…" : `Extending to ${s}…`);
       prompt.value = "";
     } catch (err) {

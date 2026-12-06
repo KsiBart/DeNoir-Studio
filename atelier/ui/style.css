@@ -1752,3 +1752,18 @@ dialog.av-view[open] { display: grid; grid-template-columns: minmax(0, 460px) mi
 .lightbox .media .player { max-width: 100%; max-height: 100cqh; }
 .lightbox .media .player video { max-height: 100cqh; }
 @container (max-width: 700px) { .studio-image .bt-low { display: none; } } /* 1280 px: Remove background moves into ⋯, every other button keeps its label */
+/* R4 #80: the People row scrolls sideways with a fade; "+ New" stays pinned at its end */
+.av-picks { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }
+.av-picks::-webkit-scrollbar { display: none; }
+.av-picks > .av-pick { flex: none; }
+.av-picks > .av-pick.add { position: sticky; right: 0; z-index: 1; background: var(--bg); box-shadow: -18px 0 14px -6px var(--bg); }
+/* R4 #33: the strip's tiles carry one short fact each; a fade at the right edge while more tiles sit past it */
+.strip.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+.strip .thumb .badge-people, .strip .thumb .badge-ic { display: inline-flex; align-items: center; gap: 3px; }
+.strip .thumb .badge-people svg, .strip .thumb .badge-ic svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
+.lk-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.lk-dot.lk-ok { background: var(--ok); } .lk-dot.lk-warn { background: var(--warn); } .lk-dot.lk-err { background: var(--err); }
+/* R4 #37: on Video too the lock card sits under the caption, above the buttons */
+.studio-video .result-bar:has(.lock-card) .result-caption { flex: 1 0 100%; }
+.studio-video .result-bar .lock-card { order: 1; }
+.studio-video .result-bar:has(.lock-card) .result-acts { order: 2; margin-left: auto; }

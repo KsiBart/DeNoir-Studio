@@ -344,9 +344,7 @@ export function videoView() {
     const shapes = [form.image && form.aspect && "Original", ...Object.keys(SIZES)].filter(Boolean);
     const long = LONG.filter((x) => x > clipMax()), short = [...LENGTHS, ...(clipMax() >= 15 ? [15] : [])]; // 15 s: one clip since 2026-12-06
     const lengths = short.includes(form.seconds) || long.includes(form.seconds) ? short : [...short, form.seconds].sort((a, b) => a - b); // a reused 7 s clip keeps its length
-    const people = avatarPicker(form, build);
-    const hint = people.querySelector?.(".av-lbl small"); // v14: this screen makes clips, not pictures
-    if (hint) hint.textContent = hint.textContent.replace("every picture", "every clip");
+    const people = avatarPicker(form, build, "clip"); // v14, R4 #79: this screen makes clips, not pictures
     body.replaceChildren(...[
       h("header", {}, h("h1", {}, "Video"),
         h("p", { class: "sub" }, av && !form.image ? `${av} in a short clip with sound. A start frame of them in the scene is drawn first (about a minute).` : "Short clips with sound, from a prompt or a start image.")),

@@ -61,7 +61,8 @@ export function imageView() {
   const body = h("div", { class: "composer-body" });
   const controls = h("div", { class: "controls pinned icomposer" }, body, h("div", { class: "composer-foot" }, foot));
   let missing = null; // the stage's missing-model card, kept so download progress and focus survive redraws
-  const reuse = (job) => { restore(form, { edit_image: null, style: "", ...job.params, prompt: plainPrompt(job.params), ...((job.params.extend || job.kind !== "image") && { image: null }), avatars: teamOf(job.params), model: job.model }, SIZES); measure(build); build(); }; // an extend's, upscale's or cut-out's input is not a photo to redraw
+  const reuse = (job) => { if (job.kind !== "image" || job.params.extend) return; // a derived result leaves the prompt box alone (R4 #84)
+    restore(form, { edit_image: null, style: "", ...job.params, prompt: plainPrompt(job.params), ...((job.params.extend || job.kind !== "image") && { image: null }), avatars: teamOf(job.params), model: job.model }, SIZES); measure(build); build(); }; // an extend's, upscale's or cut-out's input is not a photo to redraw
   const recent = recentPanel("image", form, SIZES, { reuse, rebuild: () => build(),
     settings: () => ({ width: form.width, height: form.height, count: form.count, steps: form.steps, guidance: form.guidance, style: form.style || null }) });
   const ready = () => installed().length > 0;
