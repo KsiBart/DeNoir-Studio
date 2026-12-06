@@ -59,7 +59,7 @@ function openSheet(tab) {
     const who = form.name.trim() || "avatar";
     go.querySelector("span").textContent = `Draw ${who}`;
     go.disabled = !ready();
-    go.title = go.disabled ? (!form.name.trim() ? "Give the avatar a name" : form.from === "describe" ? "Describe what they look like"
+    go.title = go.disabled ? (!form.name.trim() ? "Add a name to create" : form.from === "describe" ? "Describe what they look like"
       : !form.person ? "Add photos and pick the person" : "Tick that the person is fictional or agreed to it") : "";
     why.textContent = go.title;
   };
@@ -138,7 +138,7 @@ function openSheet(tab) {
   const render = () => {
     if (state.features?.avatar_photos === false) form.from = "describe";
     const photos = form.from === "photos";
-    const name = h("input", { type: "text", id: "av-name", placeholder: photos ? "Rafael" : "Mira", maxlength: 60, value: form.name, autocomplete: "off" });
+    const name = h("input", { type: "text", id: "av-name", placeholder: "Name, e.g. Ana", maxlength: 60, value: form.name, autocomplete: "off" });
     name.oninput = () => { form.name = name.value; update(); };
     const desc = h("textarea", { id: "av-desc", placeholder: "A fictional woman in her early 30s, oval face, olive skin, dark brown wavy shoulder-length hair with a side part, hazel eyes, a small beauty mark under her left eye…" }, form.description);
     desc.oninput = () => { form.description = desc.value; update(); };
