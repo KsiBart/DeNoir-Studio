@@ -231,7 +231,7 @@ function build() {
         onclick: () => { [form.source, form.target] = [form.target, form.source]; build(); } }),
       pickCard({ label: "Target", key: "target", accept: "image/*,video/*", empty: "A photo or video" })),
     examples(),
-    h("label", { class: "fs-toggle" }, enhance, h("span", {}, "Enhance face detail", h("small", {}, "Sharper skin and eyes, about 5 s more"))),
+    h("label", { class: "fs-toggle" }, enhance, h("span", {}, "Sharpen face detail", h("small", {}, "Sharper skin and eyes, about 5 s more"))),
     goRow,
   ].filter(Boolean));
   reason();

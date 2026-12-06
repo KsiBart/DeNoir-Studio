@@ -296,7 +296,7 @@ export function videoView() {
         examples));
   };
 
-  // Camera and Motion without the helper (with it they sit on the Enhance card): Auto first (r4 #21), one of each, a second click goes back to Auto;
+  // Camera and Motion without the helper (with it they sit on the Improve prompt card): Auto first (r4 #21), one of each, a second click goes back to Auto;
   // Generate appends the words to the prompt it sends, the box keeps yours (as Image's Style chips)
   let chipFocus = null; // the chip just clicked: focused again once the rows, filled after the rebuild, are back
   const chipRows = () => {
@@ -385,7 +385,7 @@ export function videoView() {
   let had = installedVideo().length, helperOn = !!setting("prompt_helper");
   const off = subscribe((w) => {
     if (w === "models" && installedVideo().length !== had) { had = installedVideo().length; build(); }
-    else if (w === "avatars" || (w === "settings" && helperOn !== !!setting("prompt_helper"))) { helperOn = !!setting("prompt_helper"); build(); } // the chips move to or from the Enhance card
+    else if (w === "avatars" || (w === "settings" && helperOn !== !!setting("prompt_helper"))) { helperOn = !!setting("prompt_helper"); build(); } // the chips move to or from the Improve prompt card
     else if (w === "jobs" || w?.finished) { showFoot(); if (!had && hasClips() !== clipsShown) build(); }
   });
   // Continue clip (R2 V4): a frame of the clip becomes the start image at the clip's shape; its prompt comes back,

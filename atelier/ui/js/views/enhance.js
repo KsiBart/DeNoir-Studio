@@ -1,6 +1,6 @@
-// The prompt helper on Image and Video (board "Proposed v2 · Prompt helper", backend prompt_helper.py): a quiet Enhance
+// The prompt helper on Image and Video (board "Proposed v2 · Prompt helper", backend prompt_helper.py): a quiet Improve prompt
 // button on the Prompt label row (⌘E), shown only while Settings › Prompt helper is on, and one compare card over the
-// canvas: yours, unchanged, beside the helper's version with the words it added underlined. Only "Use enhanced" (⌘↩)
+// canvas: yours, unchanged, beside the helper's version with the words it added underlined. Only "Use improved" (⌘↩)
 // writes into the prompt box, with Undo; Keep mine (Esc) and every failure leave the box as it was.
 //
 //   enhancer(kind, {get, set, model, hidden}) -> {button, card, refresh, cleanup}
@@ -85,7 +85,7 @@ const STATES = {
 };
 
 export function enhancer(kind, { get, set, model, hidden = () => false }) {
-  const btn = button("quiet", "Enhance", { icon: "sparkle", compact: true, cls: "bt-enhance", title: "Rewrite the prompt with the prompt helper (⌘E)",
+  const btn = button("quiet", "Improve prompt", { icon: "sparkle", compact: true, cls: "bt-enhance", title: "Rewrite the prompt with the prompt helper (⌘E)",
     attrs: { "aria-keyshortcuts": "Meta+E" }, onClick: () => run() });
   const card = h("section", { class: "enh-card", hidden: true, "aria-label": "Prompt helper" });
   const said = h("span", { class: "sr-only", role: "status" }); // announces each new state once
@@ -109,7 +109,7 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
     const before = get(), text = now.enhanced;
     close(false);
     set(text);
-    toast("Enhanced prompt in the box", false, { label: "Undo", run: () => {
+    toast("Improved prompt in the box", false, { label: "Undo", run: () => {
       if (get() === text) set(before);
       else toast("You edited the prompt since, so Undo left it as it is", true); // never throw away what was typed after Use
     } });
@@ -119,7 +119,7 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
     if (btn.hidden) return;
     const text = get().trim();
     if (!text) return toast("Write a prompt first", true);
-    if (text.length > MAX_PROMPT) return toast(`The prompt is over ${MAX_PROMPT} characters: shorten it to enhance it`, true); // the helper is never asked
+    if (text.length > MAX_PROMPT) return toast(`The prompt is over ${MAX_PROMPT} characters: shorten it to improve it`, true); // the helper is never asked
     const focusIn = card.contains(document.activeElement) || document.activeElement === btn;
     ctrl?.abort();
     const me = (ctrl = new AbortController());
@@ -164,7 +164,7 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
       return row;
     }));
     if (s.state === "loading") {
-      head = ["Enhancing…", null, [setting("prompt_helper_model"), h("span", { class: "enh-secs" }, "0 s")]];
+      head = ["Improving…", null, [setting("prompt_helper_model"), h("span", { class: "enh-secs" }, "0 s")]];
       body = h("div", { class: "enh-body" }, h("p", { class: "enh-yours" }, `Yours: ${sent}`),
         h("div", { class: "enh-skel", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")));
       foot = [button("secondary", "Stop", { icon: "stop", title: "Stop asking the helper", onClick: () => close() }), h("span", { class: "enh-note" }, "Your text stays in the box while it works")];
@@ -175,18 +175,18 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
       const moved = kd && hint.camera == null ? kd.dropped.map((d) => [d, cameraChip(d)]).find(([, c]) => c) : null;
       if (moved) { hint.camera = moved[1]; kd.dropped = kd.dropped.filter((d) => d !== moved[0]); }
       const chipName = moved && CHIPS[0][2].find(([v]) => v === moved[1])[1];
-      head = ["Enhanced prompt", !s.local && ["Remote", "warn"], [s.local && s.model, s.local ? "on this Mac" : hostOf(s.address), `${(s.ms / 1000).toFixed(1)} s`]];
+      head = ["Improved prompt", !s.local && ["Remote", "warn"], [s.local && s.model, s.local ? "on this Mac" : hostOf(s.address), `${(s.ms / 1000).toFixed(1)} s`]];
       body = h("div", { class: "enh-body" },
         (s.warnings || []).map((w) => h("p", { class: "enh-warn" }, icon("alert"), h("span", {}, w))),
         h("div", { class: "enh-cols" },
           h("div", { class: "enh-col" }, h("div", { class: "enh-label" }, "Yours · unchanged"), h("p", {}, sent)),
-          h("div", { class: "enh-col" }, h("div", { class: "enh-label" }, h("span", {}, `Enhanced for ${modelName(model()) || (kind === "video" ? "video" : "images")}`), h("span", {}, `${words} words`)),
+          h("div", { class: "enh-col" }, h("div", { class: "enh-label" }, h("span", {}, `Improved for ${modelName(model()) || (kind === "video" ? "video" : "images")}`), h("span", {}, `${words} words`)),
             h("p", { class: "enh-text" }, diffWords(sent, s.enhanced).flatMap((r, i) => [i ? " " : "", r.added ? h("u", {}, r.text) : r.text])),
             kd && kd.kept.length + kd.dropped.length + (moved ? 1 : 0) > 0 && h("p", { class: "enh-kept" },
               kd.kept.length > 0 && h("span", { class: "ok" }, `✓ Kept from yours: ${kd.kept.join(", ")}`), kd.kept.length > 0 && (moved || kd.dropped.length > 0) && " · ",
               moved && h("span", { class: "ok" }, `${moved[0]} → ${chipName}`), moved && kd.dropped.length > 0 && " · ",
               kd.dropped.length > 0 && h("span", { class: "warn" }, `Dropped: ${kd.dropped.join(", ")}`)))));
-      foot = [button("primary", "Use enhanced", { kbd: "⌘↩", onClick: use, attrs: { "data-act": "use" } }), act.keep(true),
+      foot = [button("primary", "Use improved", { kbd: "⌘↩", onClick: use, attrs: { "data-act": "use" } }), act.keep(true),
         kind === "video" ? button("quiet", "Try again with these", { icon: "reuse", onClick: () => run(), attrs: { "data-act": "again" } }) : act.again(false),
         h("span", { class: "enh-note" }, "⌘↩ use · Esc keep mine")];
     } else {

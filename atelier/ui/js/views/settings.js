@@ -259,11 +259,11 @@ function helperBody(rerender) {
   const free = sys ? sys.ram_total - sys.ram_used : null;
   const enough = free != null && free - Math.max(16 * GB, sys.ram_total * 0.1) >= 32 * GB;
   return [
-    ...group(null, row("Enhance prompts", `Adds an Enhance button by the prompt on Image and Video.${v.prompt_helper ? "" : " Off until you turn it on."}`, toggle("prompt_helper", "Enhance prompts"))),
+    ...group(null, row("Improve prompts", `Adds an Improve prompt button by the prompt on Image and Video.${v.prompt_helper ? "" : " Off until you turn it on."}`, toggle("prompt_helper", "Improve prompts"))),
     ...group("Server",
       row("Address", "Any OpenAI-style server, such as Strata. 127.0.0.1 means this Mac.", address),
       !local && host && fullRow(h("div", { class: "banner set-remote", role: "note" }, h("span", {}, h("b", {}, "Remote address. "),
-        `Prompts you enhance will be sent to ${host}, another computer. Nothing else leaves this Mac. Use 127.0.0.1 to keep everything here.`))),
+        `Prompts you improve will be sent to ${host}, another computer. Nothing else leaves this Mac. Use 127.0.0.1 to keep everything here.`))),
       row("Connection", testing ? "Asking the helper…" : helper?.message || "Not tested yet.",
         word && pill(null, { label: word, tone }),
         button("secondary", "Test connection", { disabled: testing, onClick: () => testHelper(rerender), attrs: { "data-fk": "helper-test" } })),
@@ -272,7 +272,7 @@ function helperBody(rerender) {
         segmented("prompt_helper_timeout", "Wait for an answer", [30, 60, 120], { text: (s) => (s < 120 ? `${s} s` : `${s / 60} min`) }))),
     ...group("Memory", local
       ? row(free == null ? "Memory" : `${Math.round(free / GB)} GB free of ${Math.round(sys.ram_total / GB)} GB`,
-        "A helper on this Mac shares memory with the image and video models. Enhance warns when less than 32 GB is free; it never loads or closes the helper's model.",
+        "A helper on this Mac shares memory with the image and video models. Improve prompt warns when less than 32 GB is free; it never loads or closes the helper's model.",
         free != null && pill(null, { label: enough ? "Enough" : "Low", tone: enough ? "ok" : "warn" }))
       : row("Not checked", `A remote helper uses the memory of ${host || "its own computer"}, not this Mac's.`)),
   ];
@@ -355,7 +355,7 @@ function lowMemoryHint() {
   return "Reads big models from the drive while they run, so they fit a Mac with little memory. Slower. Auto: only for models this Mac can't hold." +
     (using.length ? ` In use now: ${using.join(", ")}.` : "");
 }
-// Opens Settings at one section ("helper" from the Enhance card's Open Settings)
+// Opens Settings at one section ("helper" from the Improve prompt card's Open Settings)
 export const openSettings = (id) => { section = id; location.hash = "settings"; };
 let whyOpen = false; // "Why up to 3 on this Mac" stays open across re-renders
 const SEARCH_ICON = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>';
@@ -384,7 +384,7 @@ function sectionBody(id, rerender) {
                 `image ${e.peaks_gb.image} GB and face swap ${e.peaks_gb["face swap"]} GB; two of the same kind never run together. ${e.cpu_cores} CPU cores.`))),
           "parallel_jobs", segmented("parallel_jobs", "Jobs at once", [1, 2, 3], { disabled: (n) => n > e.max, title: (n) => n > e.max ? "More than this Mac's memory holds" : null, text: String }))),
         ...group("Face swap",
-          row("Runs on", "Neural Engine is about 3× faster. With “Enhance face detail” on, the CPU is used instead.", segmented("face_swap_execution", "Face swap runs on")),
+          row("Runs on", "Neural Engine is about 3× faster. With “Sharpen face detail” on, the CPU is used instead.", segmented("face_swap_execution", "Face swap runs on")),
           row("Model", "HyperSwap looks most natural; inswapper is the classic. Downloads on first use.", select("face_swap_model", "Face swap model"))),
       ];
     }
