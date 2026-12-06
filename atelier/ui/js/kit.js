@@ -560,6 +560,7 @@ export function runName(job) {
   const n = job.params?.count || 1;
   return `the ${kindLabel(job.kind)} ${n > 1 ? `run (${n} ${job.kind === "image" ? "pictures" : "files"})` : "job"}`;
 }
+console.assert(runName({ kind: "image", params: { count: 3 } }) === "the Image run (3 pictures)" && runName({ kind: "video", params: {} }) === "the Video job", "runName");
 export const waitingCount = (screen) => waitingJobs().filter((j) => !screen || screenOf(j.kind) === screen).length;
 
 export function stopButton(job, { title, compact = true, attrs = {} } = {}) {
