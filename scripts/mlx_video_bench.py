@@ -5,6 +5,7 @@ with the denoising transformer on PyTorch (the app today) or on MLX. Not part of
   mlx:     mlx_video_bench.py NAME --engine mlx --quant q8|q4|mixed|bf16 [--stream DIR --resident K] [--budget 16|24] [--fake]
   1 step:  mlx_video_bench.py NAME --onestep DIR --quant ...      (MLX on the inputs a torch run captured, vs its outputs)
   export:  mlx_video_bench.py NAME --export DIR --quant ...       (pre-quantized block files for --stream)
+  prequant: mlx_video_bench.py NAME --prequant ROOT --quant ...   (as the app writes them: prequant.ensure, twice)
 
 Text encoder, connectors, VAE, audio VAE, vocoder and upsampler always run on the app's path (low-memory: text
 encoder and connectors streamed). Peak = the process's physical footprint sampled every 0.1 s. Run it through
@@ -35,6 +36,7 @@ p.add_argument("--budget", type=int, help="simulate a Mac with this many GB of R
 p.add_argument("--capture", help="torch: save the first transformer call of each stage here")
 p.add_argument("--onestep", help="compare MLX with a capture folder")
 p.add_argument("--export")
+p.add_argument("--prequant")
 p.add_argument("--f32", action="store_true", help="one step: activations in float32 (weights as loaded)")
 p.add_argument("--frames", type=int, default=121)
 p.add_argument("--w", type=int, default=1280)
@@ -84,6 +86,7 @@ import torch  # noqa: E402
 
 from atelier import config  # noqa: E402
 from atelier.engines.mlx_video import blocks as B  # noqa: E402
+from atelier.engines.mlx_video import prequant as P  # noqa: E402
 from atelier.engines.mlx_video import transformer as T  # noqa: E402
 
 from huggingface_hub import try_to_load_from_cache  # noqa: E402
@@ -119,6 +122,21 @@ if a.export:
     m.mark("export")
     B.export(snap, a.quant, Path(a.export))
     done()
+    sys.exit(0)
+
+if a.prequant:
+    m.mark("prequant")
+    shown = []
+
+    def show(f, stage):
+        if not shown or f - shown[-1] >= 0.1 or f == 1:
+            shown.append(f)
+            print(f"progress {f:.2f} {stage}", flush=True)
+    folder = P.ensure(snap, a.quant, root=Path(a.prequant), progress=show)
+    m.mark("prequant-reuse")  # the second call must find the files current and write nothing
+    assert P.ensure(snap, a.quant, root=Path(a.prequant)) == folder
+    done({"folder": str(folder), "gb": round(sum(f.stat().st_size for f in folder.iterdir()) / GB, 2),
+          "manifest": {k: v for k, v in json.loads((folder / P.MANIFEST).read_text()).items() if k != "files"}})
     sys.exit(0)
 
 if a.onestep:

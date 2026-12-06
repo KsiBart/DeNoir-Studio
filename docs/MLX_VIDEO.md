@@ -6,7 +6,7 @@ for 5 s and the streamed low-memory path at 18.2 GB (docs/LOW_MEMORY.md); diffus
 
 Code (experiment, **not wired into the app**): `atelier/engines/mlx_video/` (`transformer.py`, `blocks.py`),
 `scripts/mlx_video_bench.py`, `scripts/mlx_video_run.sh`, `scripts/mlx_video_compare.py`,
-`tests/test_mlx_video.py`. Dependency group `mlx-video` (`uv sync --group mlx-video`).
+`tests/test_mlx_video.py`. Since step 2 the MLX code is vendored (`atelier/engines/mlx_video/vendor/`), no extra dependency.
 
 ## Step 0: existing MLX ports
 
@@ -173,6 +173,63 @@ process at 18.6–19.5 GB. 16 GB needs step 2's VAE and text encoder on MLX; 24 
 | **Total** | | **13–16** |
 
 Long video itself (`long_video.py`) needs no change: it joins clips the engine makes.
+
+## Step 2 · vendor (2026-12-06)
+
+Makes the MLX path shippable: no git-only dependency, and the block files the streamed path reads are written by the
+app itself, once, next to the models.
+
+**Vendored code** (`atelier/engines/mlx_video/vendor/`, 43 modules, ~10 k lines, 0.5 MB):
+
+- `ltx_core_mlx/`: ltx-core-mlx 0.18.0 at commit fb838fb, only what the whole video path needs and what it imports:
+  transformer, video VAE (encode/decode, tiling), audio VAE + vocoder + BWE, latent upsampler, Gemma text encoder,
+  feature extractor and connectors, with the Gemma system-prompt files. MIT, `ltx_core_mlx/LICENSE`.
+- `mlx_arsenal/diffusion/timestep.py`: the one file of mlx-arsenal 0.19.0 used (timestep embedding). Apache-2.0,
+  `mlx_arsenal/LICENSE`, unmodified.
+- The only change to the copied files: the absolute imports `ltx_core_mlx.` / `mlx_arsenal.diffusion` point into
+  `vendor/`. NOTICE.md names both. The dependency group `mlx-video` and its git source are gone from
+  `pyproject.toml`; `uv.lock` drops ltx-core-mlx, mlx-arsenal and mlx-lm. Nothing new from PyPI is needed: `mlx`
+  0.32.5 already comes with mflux. mlx-lm is only imported lazily by `GemmaLanguageModel.load/.generate`
+  (`base_encoder.py`, mlx-lm's own Gemma loader and prompt enhancement); pin `mlx-lm==0.32.2` only if the text
+  step uses those two.
+- For the decode / text steps: import from `atelier.engines.mlx_video.vendor.ltx_core_mlx...` instead of
+  `ltx_core_mlx...`. A module outside the vendored set: copy it from the same commit and rewrite its imports the
+  same way.
+
+**Block files on first use** (`prequant.ensure(snapshot, quant="q8"|"q4"|"mixed", progress=…)` → folder for
+`blocks.Streamer`): `<models folder>/mlx-video/ltx-2.5-transformer-<quant>/` with `top.safetensors`,
+`block00..47.safetensors` and `manifest.json` (format, source hash, quantization, bits of the top level and of every
+block, block count, file sizes, seconds). The source hash covers the transformer's files by name, size and Hugging
+Face blob id (sha256 of the content), so it is instant and changes when the model updates. A folder is reused only
+when the manifest matches and every file has its recorded size; otherwise it is rewritten. Before writing: folders
+of this model made from other weights and `.partial` leftovers are removed, then free space is checked (bf16 size ×
+0.55 / 0.30 / 0.34 + 2 GB) with a sentence for people if it is short. Writing goes to `.<name>.partial/`, the
+manifest last, then one rename; any exception (Cancelled from `progress`, a crash, a full disk) removes the partial
+folder. `progress(fraction, "Preparing the video model for this Mac (once)")` after every block. Mixed = Strata #1
+(`transformer.predicate`: 4-bit middle blocks, 8-bit first/last two, bf16 top level). One writer at a time
+(shortcut noted in the code: the app runs one video job at a time).
+
+**Verification**
+
+| Check | How | Result |
+|---|---|---|
+| Vendored code imports, no old packages | test: imports transformer, video VAE, audio VAE, vocoder, upsampler, Gemma encoders, connectors; `sys.modules` has no `ltx_core_mlx` / `mlx_arsenal` / `mlx_lm`; no file imports them; licence files, prompts, NOTICE line present; pyproject clean | pass |
+| Port unchanged by vendoring | `test_tiny_model_matches_diffusers` (cosine > 0.999 vs diffusers, text and image timesteps) on the vendored code | pass |
+| Files right | tiny model: `ensure` q8 → streamed from the files (0 resident) = resident q8 model, **bit-identical**; manifest bits/blocks/hash; progress 0 → 1, monotonic | pass |
+| Rebuild logic | written once, reused on the second call; each quantization its own folder; a damaged file, a missing file, an older format → rewritten; model updated (new mtime, or a new HF blob behind the link) → rewritten and the other quantizations of the old weights removed | pass |
+| Clean-up | exception at block 1, Cancelled from `progress`, a `.partial` left by a crash, unknown quantization → nothing left but complete folders | pass |
+| Disk check | 1 GB free → RuntimeError before anything is written | pass |
+| Whole suite | `uv run pytest` | 256 passed |
+| Real conversion, LTX-2.5 q8 (guarded GPU run) | `mlx_video_run.sh vendor-prequant-q8 10 --prequant ROOT --quant q8` from the installed model (read only) | 44.1 s, 18.8 GB written (48 blocks + top), process peak 2.3 GB (MLX 1.5 GB); second `ensure` 0.0 s, nothing written |
+
+44 s against step 1's 20 s export: this run read the installed weights cold from the models drive (35 GB at
+~0.8 GB/s), the step-1 exports ran with them in the page cache. On a small Mac from its internal SSD expect about a
+minute (and the write of 19 GB). The temporary files were deleted after the run.
+
+**Left for wiring** (`ltx_video.py`, not touched here): call `prequant.ensure` before a streamed MLX job (its
+progress as the job's first stage, Cancelled passes through), then `blocks.Streamer(snapshot, folder, quant,
+resident)`; offer "remove prepared files" with the model's removal (Models screen: delete
+`<models>/mlx-video/<name>-*` when LTX-2.5 is removed); count the 10–19 GB in the model's disk size / install check.
 
 ## Files and clean-up
 

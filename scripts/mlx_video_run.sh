@@ -4,12 +4,12 @@
 # or the run shows no progress for 2 min, then waits for memory to come back.
 S=/private/tmp/claude-501/s/519315766206/scratchpad
 D=$S/mlxv
-WT=/Users/ksibart/Documents/Atelier-wt-mlxvideo
+WT=${0:A:h:h}  # the checkout this script is in
 PY=$WT/.venv/bin/python
 name=$1; peak=$2; shift 2
 LOG="/Volumes/AI/DeNoir Studio/logs/app-$(date +%F).log"
 avail() { $PY -c "import psutil;print(int(psutil.virtual_memory().available/2**30))"; }
-until mkdir $S/gpu.lock 2>/dev/null; do echo "lock held by $(cat $S/gpu.lock/owner 2>/dev/null), waiting"; sleep 60; done
+until mkdir $S/gpu.lock 2>/dev/null; do echo "lock held by $(cat $S/gpu.lock/owner 2>/dev/null), waiting"; sleep 20; done
 echo "mlx-video $name $$" > $S/gpu.lock/owner
 trap 'rm -rf $S/gpu.lock' EXIT
 while :; do

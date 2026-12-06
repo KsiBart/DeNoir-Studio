@@ -12,10 +12,10 @@ from pathlib import Path
 import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
-from ltx_core_mlx.model.transformer.adaln import PerTokenAdaLNParams
-from ltx_core_mlx.model.transformer.model import LTXModel, LTXModelConfig
-from ltx_core_mlx.model.transformer.rope import precompute_rope_freqs
-from ltx_core_mlx.model.transformer.timestep_embedding import get_timestep_embedding
+from .vendor.ltx_core_mlx.model.transformer.adaln import PerTokenAdaLNParams
+from .vendor.ltx_core_mlx.model.transformer.model import LTXModel, LTXModelConfig
+from .vendor.ltx_core_mlx.model.transformer.rope import precompute_rope_freqs
+from .vendor.ltx_core_mlx.model.transformer.timestep_embedding import get_timestep_embedding
 from mlx.utils import tree_flatten, tree_unflatten
 
 from .. import stream

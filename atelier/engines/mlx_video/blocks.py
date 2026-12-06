@@ -21,9 +21,10 @@ from . import transformer as T
 GB = 2**30
 
 
-def export(snapshot: Path, quant: str, out: Path, log=print) -> Path:
-    """Write the transformer as top.safetensors + one pre-quantized file per block (a temporary conversion of the
-    installed diffusers weights; no download). Peak: one bf16 block."""
+def export(snapshot: Path, quant: str, out: Path, log=print, progress=None) -> Path:
+    """Write the transformer as top.safetensors + one pre-quantized file per block (a conversion of the installed
+    diffusers weights; no download). Peak: one bf16 block. progress(done, total) after each file; it may raise to stop.
+    The app goes through prequant.ensure (manifest, disk check, clean-up); this writes into `out` as it is."""
     out.mkdir(parents=True, exist_ok=True)
     model, idx = T.skeleton(snapshot)
     files = T.stream._Files()
@@ -32,6 +33,9 @@ def export(snapshot: Path, quant: str, out: Path, log=print) -> Path:
         T.quantize_top(model, quant)
         top = {k: v for k, v in tree_flatten(model.parameters()) if not k.startswith("transformer_blocks.")}
         mx.save_safetensors(str(out / "top.safetensors"), top)
+        n = len(model.transformer_blocks)
+        if progress:
+            progress(0, n)
         for i, block in enumerate(model.transformer_blocks):
             T.load_part(model, idx, files, f"transformer_blocks.{i}.")
             T.quantize_block(model, i, quant)
@@ -40,6 +44,8 @@ def export(snapshot: Path, quant: str, out: Path, log=print) -> Path:
             mx.clear_cache()
             if i % 8 == 0:
                 log(f"export {quant}: block {i}")
+            if progress:
+                progress(i + 1, n)
     finally:
         files.close()
     return out
