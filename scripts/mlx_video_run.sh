@@ -1,16 +1,18 @@
 #!/bin/zsh
 # mlx_video_run.sh <name> <peak_gb> <args for mlx_video_bench.py...>: one guarded GPU run of the MLX video experiment
 # (docs/MLX_VIDEO.md): GPU lock, owner idle, mem-ok, a watchdog that kills the run when the owner's app starts a job
-# or the run shows no progress for 2 min, then waits for memory to come back.
+# or the run shows no progress for 2 min, then waits for memory to come back. BENCH=mlx_video_text_bench.py runs the
+# text encoder bench instead (docs/MLX_VIDEO.md, step 2 · text).
 S=/private/tmp/claude-501/s/519315766206/scratchpad
-D=$S/mlxv
-WT=/Users/ksibart/Documents/Atelier-wt-mlxvideo
+D=${D:-$S/mlxv}
+WT=${0:A:h:h}
+BENCH=${BENCH:-mlx_video_bench.py}
 PY=$WT/.venv/bin/python
 name=$1; peak=$2; shift 2
 LOG="/Volumes/AI/DeNoir Studio/logs/app-$(date +%F).log"
 avail() { $PY -c "import psutil;print(int(psutil.virtual_memory().available/2**30))"; }
-until mkdir $S/gpu.lock 2>/dev/null; do echo "lock held by $(cat $S/gpu.lock/owner 2>/dev/null), waiting"; sleep 60; done
-echo "mlx-video $name $$" > $S/gpu.lock/owner
+until mkdir $S/gpu.lock 2>/dev/null; do echo "lock held by $(cat $S/gpu.lock/owner 2>/dev/null), waiting"; sleep 20; done
+echo "${BENCH%.py} $name $$" > $S/gpu.lock/owner
 trap 'rm -rf $S/gpu.lock' EXIT
 while :; do
   last=$(grep "memory-log: running" "$LOG" 2>/dev/null | tail -1 | cut -c1-19)
@@ -23,7 +25,7 @@ done
 base=$(avail)
 out=$D/$name.log
 cd $WT
-ATELIER_HOME=$D/home $PY -u scripts/mlx_video_bench.py $name "$@" > $out 2>&1 &
+ATELIER_HOME=$D/home $PY -u scripts/$BENCH $name "$@" > $out 2>&1 &
 pid=$!
 echo "started $name pid $pid (baseline ${base} GB available)"
 since=$(date +%s); size=0
