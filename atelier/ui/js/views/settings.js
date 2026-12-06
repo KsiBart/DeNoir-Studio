@@ -293,7 +293,7 @@ const noteLines = (notes) => notes.split("\n").map((l) => l.trim()).filter((l) =
 // One "About" section: the version and its update, the automatic checks, and help (logs, settings file, source)
 function aboutBody() {
   const a = state.updates?.app, name = brandName();
-  const logo = h("img", { class: "set-logo", src: "brand/logo.svg", alt: "" });
+  const logo = h("img", { class: "set-logo", src: "brand/logo-small.svg", alt: "" });
   let top;
   if (a?.updating) top = [row(h("span", { class: "set-big" }, "Updating…"), `Downloading the new version and its packages. ${name} restarts when done.`)];
   else if (a?.available) {

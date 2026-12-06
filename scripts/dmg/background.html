@@ -6,7 +6,7 @@ html,body{margin:0;width:660px;height:420px;overflow:hidden;background:#0b0b0e;f
 .glow{position:absolute;inset:0;background:radial-gradient(260px 200px at 150px 210px,rgba(139,92,246,.30),transparent 70%),radial-gradient(240px 200px at 510px 210px,rgba(245,166,91,.16),transparent 70%),radial-gradient(400px 120px at 330px 440px,rgba(236,72,153,.18),transparent 70%)}
 .grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:30px 30px;mask-image:radial-gradient(420px 260px at 330px 210px,#000,transparent 80%)}
 .brand{position:absolute;left:24px;top:22px;display:flex;align-items:center;gap:10px;color:#ececf1;font-size:17px;font-weight:650;letter-spacing:-.01em}
-.brand img{width:30px;height:30px;border-radius:7px}
+.brand img{width:30px;height:30px;border-radius:7px;outline:1px solid #ffffff14;outline-offset:-1px}  /* the small-size logo; the edge keeps its dark tile visible on #0b0b0e */
 .hint{position:absolute;left:0;right:0;bottom:26px;text-align:center;color:#a0a0ad;font-size:13px}
 .plate{position:absolute;top:271px;width:150px;height:26px;margin-left:-75px;border-radius:13px;background:#e4e4ea;box-shadow:0 1px 8px rgba(0,0,0,.35)}  /* Finder always draws these labels black over a window picture, even in Dark mode */
 svg{position:absolute;inset:0}
@@ -21,7 +21,6 @@ svg{position:absolute;inset:0}
   <!-- drag hint: the live-preview steps, small and violet to large and amber, then a chevron -->
   <circle cx="262.0" cy="200" r="2.00" fill="url(#g)"/><circle cx="274.6" cy="200" r="2.32" fill="url(#g)"/><circle cx="287.2" cy="200" r="2.64" fill="url(#g)"/><circle cx="299.8" cy="200" r="2.96" fill="url(#g)"/><circle cx="312.4" cy="200" r="3.28" fill="url(#g)"/><circle cx="325.0" cy="200" r="3.60" fill="url(#g)"/><circle cx="337.6" cy="200" r="3.92" fill="url(#g)"/><circle cx="350.2" cy="200" r="4.24" fill="url(#g)"/><circle cx="362.8" cy="200" r="4.56" fill="url(#g)"/><circle cx="375.4" cy="200" r="4.88" fill="url(#g)"/><circle cx="388.0" cy="200" r="5.20" fill="url(#g)"/>
   <path d="M402 188 L 414 200 L 402 212" fill="none" stroke="#f5a65b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="338" y="232" text-anchor="middle" fill="#8d8d9b" font-size="11" font-family="-apple-system,sans-serif">30 / 30</text>
 </svg>
 <div class="hint">Drag {{NAME}} into Applications. Then open it from Spotlight.</div>
 </body></html>
