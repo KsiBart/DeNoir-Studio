@@ -24,8 +24,10 @@ const clipMax = () => videoModel()?.clip_seconds || 10; // the longest single cl
 const clipsOf = (seconds, fps) => {
   const frames = seconds * fps + 1, longest = Math.floor((clipMax() * fps) / 8) * 8 + 1;
   if (frames <= longest) return [frames];
-  const n = Math.ceil((frames - 1) / (longest - 1));
-  return Array(n).fill(Math.max(8, Math.round((frames - 1) / n / 8) * 8) + 1);
+  const lap = Math.max(1, Math.round(fps / 8)) * 8 + 1; // each clip opens on the last second of the one before
+  const n = Math.ceil((frames - lap) / (longest - lap));
+  const k = Math.round((frames - n + (n - 1) * lap) / 8); // 8-frame steps over all clips
+  return Array.from({ length: n }, (_, i) => Math.min(longest, (Math.floor(k / n) + (i >= n - (k % n) ? 1 : 0)) * 8 + 1));
 };
 function rate(fast) {
   const low = lowMemory(); // low-memory runs are slower: only runs in the same mode count

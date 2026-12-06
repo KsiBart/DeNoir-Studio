@@ -1758,8 +1758,8 @@ def write_clip(path, frames, fps=24, sr=16000, colour=(20, 20, 200), hz=440.0):
 
 
 def long_clip_engine(calls, fail_at=None, slow=0.0):
-    """FakeEngine.run for long videos: records each clip's params, writes a real clip and its last frame."""
-    from PIL import Image
+    """FakeEngine.run for long videos: records each clip's params, writes a real clip and its tail (as ltx_video)."""
+    import numpy as np
 
     def run(self, job, model, progress):
         if not job.params.get("last_frame"):
@@ -1772,9 +1772,12 @@ def long_clip_engine(calls, fail_at=None, slow=0.0):
             time.sleep(slow)
         out = engines.output_path(job, "mp4")
         write_clip(out, job.params["frames"], job.params.get("fps", 24), colour=(40 * len(calls), 20, 200))
-        last = engines.output_path(job, "png", 1)
-        Image.new("RGB", (64, 48), (len(calls), 0, 0)).save(last)
-        return [out, last]
+        if job.params.get("tail"):
+            calls[-1]["tail_frames"] = np.load(config.UPLOADS / job.params["tail"])["frames"].shape[0]
+        tail = engines.output_path(job, "npz", 1)
+        with open(tail, "wb") as f:
+            np.savez(f, frames=np.full((25, 48, 64, 3), len(calls), np.uint8), audio=np.zeros((1, 26, 128), np.float32))
+        return [out, tail]
     return run
 
 
@@ -1792,16 +1795,19 @@ def video_length(path):
     return frames, samples / rate
 
 
-def test_a_long_video_is_planned_as_equal_clips():
+def test_a_long_video_is_planned_as_overlapping_clips():
     from atelier import long_video
 
-    assert long_video.plan(121, 24, 10) == [121] and long_video.plan(241, 24, 10) == [241]
-    assert long_video.plan(60 * 24 + 1, 24, 10) == [241] * 6 and long_video.plan(90 * 24 + 1, 24, 10) == [241] * 9
-    assert long_video.plan(45 * 24 + 1, 24, 10) == [217] * 5 and long_video.plan(30 * 24 + 1, 24, 10) == [241] * 3
-    for seconds in (15, 20, 30, 45, 60, 90):
-        clips = long_video.plan(seconds * 24 + 1, 24, 10)
-        assert all((f - 1) % 8 == 0 and f <= 241 for f in clips)
-        assert abs((sum(f - 1 for f in clips) + 1) / 24 - seconds) < 0.5  # the length asked, within half a second
+    assert engines.overlap(24) == 25 and engines.overlap(30) == 33  # about a second, whole latent frames
+    assert long_video.plan(121, 24, 15) == [121] and long_video.plan(361, 24, 15) == [361]
+    assert long_video.plan(60 * 24 + 1, 24, 15) == [305] * 3 + [313] * 2  # 5 clips: each later one repeats a second
+    assert long_video.plan(90 * 24 + 1, 24, 15) == [329] * 6 + [337] and long_video.plan(20 * 24 + 1, 24, 15) == [249, 257]
+    for fps in (24, 25, 30):
+        for clip in (10, 15):
+            for seconds in (15, 20, 30, 45, 60, 90):
+                clips, lap = long_video.plan(seconds * fps + 1, fps, clip), engines.overlap(fps)
+                assert all((f - 1) % 8 == 0 and f <= long_video.longest_clip(fps, clip) for f in clips)
+                assert abs(sum(clips) - (len(clips) - 1) * lap - (seconds * fps + 1)) <= 4  # the length asked, to 4 frames
 
 
 def test_clips_join_without_a_gap_or_a_click(tmp_path):
@@ -1814,14 +1820,14 @@ def test_clips_join_without_a_gap_or_a_click(tmp_path):
         parts.append(tmp_path / f"p{i}.mp4")
         write_clip(parts[-1], 49, hz=440.0 * (i + 1))
     out = tmp_path / "joined.mp4"
-    long_video.join(parts, out, 24)
+    long_video.join(parts, out, 24, 25)
     frames, seconds = video_length(out)
-    assert frames == 49 + 48 + 48  # each later clip's first frame is the previous clip's last
+    assert frames == 49 + 24 + 24  # each later clip's first second repeats the end of the one before
     assert abs(seconds - frames / 24) < 0.01  # the sound is as long as the picture
     with av.open(str(out)) as c:
         pcm = np.concatenate([f.to_ndarray()[0] for f in c.decode(audio=0)])
-    for k in (1, 2):  # around each join (2 s per clip): no drop-out and no jump
-        at = k * 32000
+    for k in (49, 73):  # around each join (where the later clip's own picture starts): no drop-out and no jump
+        at = k * 16000 // 24
         near = pcm[at - 1600:at + 1600]
         assert np.abs(np.diff(near)).max() < 0.25
         assert min(np.sqrt(np.mean(near[j:j + 80] ** 2)) for j in range(0, len(near) - 80, 40)) > 0.1
@@ -1832,9 +1838,14 @@ def test_the_sound_of_each_clip_starts_with_its_picture():
     from atelier import long_video
 
     one = lambda n, v: np.full((2, n), v, np.float32)  # noqa: E731
-    out = long_video.mix([one(110, 0.1), one(110, 0.2)], [0, 100], 200, 100, 10)  # 10 % overlap: crossfaded there
-    assert out.shape == (2, 200) and out[0, 50] == np.float32(0.1) and out[0, 150] == np.float32(0.2) and 0.1 <= out[0, 105] <= 0.25
-    out = long_video.mix([one(90, 0.1), one(110, 0.2)], [0, 100], 200, 100, 10)  # a gap: starts 1 sample before the end
+    tone = lambda n, hz, a=0.3, at=0: (a * np.sin(2 * np.pi * hz * (np.arange(n) + at) / 1000)).astype(np.float32) * np.ones((2, 1), np.float32)  # noqa: E731
+    out = long_video.mix([tone(1100, 50), tone(1100, 50, at=1000)], [0, 1000], 2000, 1000, 100)  # the same sound repeated
+    assert out.shape == (2, 2000) and np.allclose(out, tone(2000, 50), atol=1e-3)  # seamless: no bump, no dip
+    out = long_video.mix([tone(1100, 50), tone(1100, 50, 0.15, at=1000)], [0, 1000], 2000, 1000, 100)  # same, half as loud
+    assert np.allclose(out, tone(2000, 50), atol=1e-2)  # matched to the clip before
+    out = long_video.mix([one(110, 0.1), one(110, 0.2)], [0, 100], 200, 100, 1)  # one repeated sample: switches there
+    assert out[0, 50] == np.float32(0.1) and out[0, 150] == np.float32(0.1)  # level matched over the repeated stretch
+    out = long_video.mix([one(90, 0.1), one(110, 0.2)], [0, 100], 200, 100, 1)  # a gap: starts 1 sample before the end
     assert np.all(out[0, :199] > 0.05)  # never silent in between; the end pads to the picture's length
 
 
@@ -1849,14 +1860,19 @@ def test_a_long_video_is_one_job_of_joined_clips():
             time.sleep(0.01)
     finally:
         FakeEngine.run = orig_run
+    from atelier import long_video
+
     assert j["state"] == "done", j["error"]
     assert len(calls) == 3 and j["params"]["segments"] == 3 and len(j["outputs"]) == 1
     assert {"Clip 1 of 3", "Clip 2 of 3", "Clip 3 of 3"} <= stages
     assert len({c["seed"] for c in calls}) == 1 and j["params"]["seed"] == calls[0]["seed"]  # one seed: the scene keeps its look
-    assert "image" not in calls[0] and calls[1]["image"] != calls[2]["image"]  # each clip starts from the last frame before it
-    assert (config.UPLOADS / calls[2]["image"]).exists() and all(c["prompt"] == "waves" for c in calls)
+    assert "tail" not in calls[0] and calls[1]["tail"] != calls[2]["tail"]  # each clip opens on the last second before it
+    assert calls[1]["tail_frames"] == calls[2]["tail_frames"] == 25 and not list(config.UPLOADS.glob(".*.npz"))  # used, then gone
+    assert calls[0]["prompt"] == "waves. Natural ambient sound only: no music, no speech." == long_video.clip_prompt("waves", 0)
+    assert all(c["prompt"].startswith(long_video.CONTINUE + " waves.") and c["prompt"].endswith(long_video.SOUND_ON) for c in calls[1:])
+    assert j["params"]["prompt"] == "waves"  # the hidden prompt is never written into the user's
     frames, seconds = video_length(config.OUTPUTS / j["outputs"][0])
-    assert frames == sum(c["frames"] for c in calls) - 2 and abs(seconds - 40) < 0.5
+    assert frames == sum(c["frames"] for c in calls) - 2 * 25 and abs(seconds - 40) < 0.5
     assert not list((config.OUTPUTS / Path(j["outputs"][0]).parent).glob(".*.part*"))  # the clips are gone, the video stays
     assert j["params"]["frames"] == 40 * 24 + 1 and "long_note" not in j["params"]
 
@@ -1867,8 +1883,8 @@ def test_a_failed_clip_keeps_the_ones_before_it():
     try:
         j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 45 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
         assert j["state"] == "done" and len(j["outputs"]) == 1
-        assert j["params"]["long_note"].startswith("Clip 3 of 3 failed (The decoder broke.)") and "first 30 s" in j["params"]["long_note"]
-        assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 361 + 360
+        assert j["params"]["long_note"].startswith("Clip 3 of 4 failed (The decoder broke.)") and "first 23 s" in j["params"]["long_note"]
+        assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 289 + 264
         calls.clear()
         FakeEngine.run = long_clip_engine(calls, fail_at=1)
         j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 30 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
@@ -1889,8 +1905,8 @@ def test_stop_keeps_the_finished_clips():
         j = wait(job["id"])
     finally:
         FakeEngine.run = orig_run
-    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped during clip 2 of 2: kept the first 15 s"
-    assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 361
+    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped during clip 2 of 3: kept the first 11 s"
+    assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 257
 
 
 def test_video_length_is_checked():

@@ -2,12 +2,13 @@
 
 Videos longer than one clip, and how long one clip can be. Study and implementation of 2026-12-06 (owner approved the
 same day: "videos of 60–90 s"). Code: `atelier/long_video.py`, `Model.clip_seconds` in `models.py`,
-`jobs.Queue._long`, `params.last_frame` in `engines/ltx_video.py`, the Length / Long rows in `ui/js/views/video.js`.
+`jobs.Queue._long`, `params.last_frame` / `params.tail` and `SoundScheduler` in `engines/ltx_video.py`, the Length / Long
+rows in `ui/js/views/video.js`. Continuity (one shot, not clips): see [Continuity](#continuity-2026-12-06-evening) below.
 
 ## What the client sees
 
 - **Video → Clip → Length**: 3 s, 5 s, 8 s, 10 s and now **15 s** (one clip). A new row **Long**: 20 s, 30 s, 45 s,
-  1 min, 1.5 min. The line under Generate says "60 s, 4 clips joined · … · about N min".
+  1 min, 1.5 min. The line under Generate says "60 s, 5 clips joined · … · about N min".
 - While it runs: "Making your video · clip 2 of 4" with that clip's Draft / Upscale / Refine steps; the bar and the
   time left cover the whole video. Stop works at any time.
 - The result is one MP4 in the strip and the Gallery. Stop during clip 2 or later, or a clip that fails, keeps the
@@ -15,15 +16,20 @@ same day: "videos of 60–90 s"). Code: `atelier/long_video.py`, `Model.clip_sec
 
 ## How it is made
 
-- `plan()`: the fewest equal clips of up to `clip_seconds` (15 s for LTX-2.5), each 8n + 1 frames: 20 s = 2 × 10 s,
-  30 s = 2 × 15 s, 45 s = 3 × 15 s, 60 s = 4 × 15 s, 90 s = 6 × 15 s.
-- Each clip after the first is an image-to-video run from the previous clip's last frame, with the same prompt, seed,
-  shape, mode and negative prompt. The engine hands that frame over as a PNG (`params.last_frame`), so it never goes
-  through the video codec (Continue clip reads it from the MP4).
-- `join()`: the clips' frames are re-encoded into one MP4 (libx264, CRF 18); each later clip's first frame (the same
-  picture as the previous clip's last) is dropped. Each clip's sound starts where its first frame is shown and
-  crossfades (equal power) over the dropped frame's stretch into the sound before it; a clip whose sound ends early
-  starts 10 ms before the end instead, so there is never a gap. The sound is exactly as long as the picture.
+- `plan()`: the fewest clips of up to `clip_seconds` (15 s for LTX-2.5), each 8n + 1 frames; every later clip repeats
+  the last second of the one before (`engines.overlap`: 25 frames at 24 fps), so 20 s = 249 + 257 frames,
+  30 s = 3 × 257, 45 s = 4 × 289, 60 s = 3 × 305 + 2 × 313, 90 s = 6 × 329 + 337 (about 10-14 s a clip).
+- Every clip runs through LTX's condition pipeline with the same seed, shape, mode and negative prompt. Clip 1 starts
+  from the start image (if any); each later clip opens on the previous clip's tail: its last 25 frames as a video
+  condition (motion carries on, not just a still), and its last second of sound latents held in the new clip's first
+  second (`SoundScheduler`). The engine hands the tail over as an `.npz` (`params.last_frame` → `params.tail`), never
+  through a codec, and it is deleted once used.
+- Each clip's prompt is built behind the scenes (`clip_prompt`), never written into the prompt box: see Continuity.
+- `join()`: the clips' frames are re-encoded into one MP4 (libx264, CRF 18); each later clip's repeated second is
+  dropped. Each clip's sound starts where its first frame is shown, is level-matched to the repeated second (within
+  6 dB), and crossfades in over that second's last half (equal gain where the two agree, equal power where not), so it
+  takes over exactly where its picture does; a clip whose sound ends early starts 10 ms before the end instead, so
+  there is never a gap. The sound is exactly as long as the picture.
 - Memory: every clip is an ordinary engine run, so the queue's memory check (`memory.need`) applies per clip, never
   to the whole length. Only the sound (a few MB) is held in memory while joining.
 

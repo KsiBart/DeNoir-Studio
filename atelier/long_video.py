@@ -1,7 +1,8 @@
 """Long video (owner, 2026-12-06): a video longer than the model's longest single clip (Model.clip_seconds) is ONE job
-of joined clips. Each clip after the first starts from the previous clip's last frame (as Video's Continue clip), with
-the same prompt, seed and shape, and drops that first frame when joined. The clips are joined into one MP4; the sound
-is joined with a one-frame crossfade, so a join never clicks.
+of joined clips that should read as one continuous shot (docs/LONG_VIDEO.md). Each clip after the first opens on the
+previous clip's last second (engines.overlap frames, and its sound), with the same seed and shape and a built-in
+continuation prompt beside the user's (clip_prompt; the user's prompt is never changed). The join drops that repeated
+second, matches the sound's level and crossfades it, so a join never clicks.
 
 params.frames is the whole length (frames - 1 = seconds × fps); the job records params.segments (how many clips).
 Stop, or a clip that fails, keeps the clips already finished as the result, with params.long_note saying so.
@@ -10,12 +11,42 @@ Memory: each clip is an ordinary engine run, so the queue checks memory per clip
 
 import math
 import random
+import re
 import uuid
 from pathlib import Path
 
 from . import config, engines
 
 LONGEST_SECONDS = 90  # the longest video the app makes
+
+# The hidden prompt around the user's (owner, 2026-12-06: the clips must not be told apart). Every clip gets a sound
+# sentence, so clip 1 and the rest agree on what is heard; clips 2..n also get CONTINUE before and SOUND_ON after.
+CONTINUE = ("Continuation of the same single shot, seamless with the previous moment. The same people with the same faces, "
+            "hair and clothes as at the start; the same place, lighting, colours and time of day. Motion and camera "
+            "continue smoothly from the first frame.")
+SOUND_ON = "The sound continues exactly as before: the same ambience, music and voices at the same level; no new music, no new speakers."
+MUSIC = re.compile(r"\b(music\w*|songs?|sing\w*|melod\w*|band|guitar\w*|piano|violin|drums?|beats?|soundtrack|orchestra\w*|choir|dj|concert|jazz|hum\w*)\b", re.I)
+SPEECH = re.compile(r"\b(say|says|said|saying|speak\w*|spoke|talk\w*|speech|dialogue|voices?|narrat\w*|whisper\w*|shout\w*|asks?|asking|asked|repl(y|ies|ied)|conversation|interview\w*|tell|tells|telling|told)\b|\"[^\"]+\"", re.I)
+
+
+def sound(prompt: str) -> str:
+    """What every clip should sound like: kept as the prompt says when it names music or speech, else ambience only."""
+    music, speech = MUSIC.search(prompt), SPEECH.search(prompt)
+    if music and speech:
+        return ""
+    if music:
+        return "The music plays throughout; no speech."
+    if speech:
+        return "No music."
+    return "Natural ambient sound only: no music, no speech."
+
+
+def clip_prompt(prompt, i: int) -> str:
+    """The prompt clip i (from 0) of a long video is made with: the user's prompt (with its chips), the sound sentence,
+    and for every clip after the first the continuation sentences around them."""
+    text = engines.video_prompt(prompt)
+    text += "" if text.endswith((".", "!", "?", '"')) else "."
+    return " ".join(t for t in (CONTINUE if i else "", text, sound(text), SOUND_ON if i else "") if t)
 
 
 def longest_clip(fps: float, seconds: float) -> int:
@@ -24,13 +55,15 @@ def longest_clip(fps: float, seconds: float) -> int:
 
 
 def plan(frames: int, fps: float, clip_seconds: float) -> list[int]:
-    """Frames of each clip (8n + 1): one clip when it fits, else the fewest equal clips. Clip n > 0 adds its
-    frames - 1, so the joined video has sum(f - 1) + 1 frames, the asked length rounded to 8 frames per clip."""
-    longest = longest_clip(fps, clip_seconds)
+    """Frames of each clip (8n + 1): one clip when it fits, else the fewest clips. Each clip after the first repeats
+    the last `engines.overlap` frames of the one before, so the video has sum(f) - (n - 1) × overlap frames: equal
+    clips, the last ones 8 frames longer to make up the asked length (to within 4 frames)."""
+    longest, lap = longest_clip(fps, clip_seconds), engines.overlap(fps)
     if frames <= longest:
         return [frames]
-    n = math.ceil((frames - 1) / (longest - 1))
-    return [max(8, round((frames - 1) / n / 8) * 8) + 1] * n
+    n = math.ceil((frames - lap) / (longest - lap))
+    k = int((frames - n + (n - 1) * lap) / 8 + 0.5)  # 8-frame steps over all clips (rounds as the Video screen does)
+    return [min(longest, (k // n + (i >= n - k % n)) * 8 + 1) for i in range(n)]
 
 
 def is_long(model, params: dict) -> bool:
@@ -48,14 +81,16 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
     seed = int(params["seed"]) if params.get("seed") not in (None, "", -1) else random.randrange(2**31)
     job.params["seed"] = params["seed"] = seed  # every clip the same: the scene keeps its look
     job.params["segments"] = n
-    image, parts, note = params.get("image"), [], None
+    tail, parts, note = None, [], None
     try:
         for i, frames in enumerate(lengths):
             def prog(f, stage="", i=i):
                 progress((i + f) / n * 0.97, f"Clip {i + 1} of {n}{' · ' + stage if stage else ''}")
-            p = {k: v for k, v in params.items() if k != "shape"} | {"frames": frames, "seed": seed, "last_frame": True}
-            if image:
-                p["image"] = image
+            p = {k: v for k, v in params.items() if k not in ("shape", "tail")} | {
+                "frames": frames, "seed": seed, "last_frame": True, "prompt": clip_prompt(params.get("prompt"), i)}
+            if tail:  # opens on the previous clip's last second instead of the start image
+                p.pop("image", None)
+                p["tail"] = tail.name
             prog(0)
             files = [Path(f) for f in clip(p, prog)]
             if p.get("low_memory"):  # the engine marks its own params; the gallery and the estimate read the job's
@@ -64,13 +99,10 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
             part = mp4.with_name(f".{job.id}.part{i}.mp4")
             mp4.replace(part)
             parts.append(part)
-            image = f"{uuid.uuid4().hex[:12]}.png"  # the next clip's start: an ordinary upload, as Continue clip makes
-            if last := next((f for f in files if f.suffix == ".png"), None):
-                last.replace(config.UPLOADS / image)  # the engine's own frame, never through the video codec
-            else:
-                from . import posters
-
-                posters.frame(part).save(config.UPLOADS / image)
+            if tail:
+                tail.unlink(missing_ok=True)
+            tail = config.UPLOADS / f".{uuid.uuid4().hex[:12]}.npz"  # the engine's own frames and sound, never through a codec
+            next(f for f in files if f.suffix == ".npz").replace(tail)
     except Cancelled:
         if not parts:
             raise
@@ -82,11 +114,14 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
 
         log.warning("job %s: clip %d of %d failed", job.id, len(parts) + 1, n, exc_info=True)
         note = f"Clip {len(parts) + 1} of {n} failed ({friendly_error(e)}): kept the first {seconds(lengths[:len(parts)], fps)}"
+    finally:
+        if tail:
+            tail.unlink(missing_ok=True)
     out = engines.output_path(job, "mp4")
     try:
         if not note:
             progress(0.98, "Joining clips")
-        join(parts, out, fps)
+        join(parts, out, fps, engines.overlap(fps))
     finally:
         for part in parts:
             part.unlink(missing_ok=True)
@@ -96,13 +131,13 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
 
 
 def seconds(lengths: list[int], fps: float) -> str:
-    return f"{round((sum(f - 1 for f in lengths) + 1) / fps)} s"
+    return f"{round((sum(lengths) - (len(lengths) - 1) * engines.overlap(fps)) / fps)} s"
 
 
-def join(parts: list[Path], out: Path, fps: float) -> None:
-    """One MP4 from clips that each start on the previous clip's last frame: that first frame is dropped. Each clip's
-    sound starts where its first frame is shown and crossfades (equal power) into the sound before it, so the sound
-    stays in step with the picture and a join never clicks or drops out."""
+def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
+    """One MP4 from clips that each open on the previous clip's last `lap` frames: those are dropped. Each clip's sound
+    starts where its first frame is shown and takes over where its own picture does (mix), so the sound stays in step
+    with the picture and a join never clicks or drops out."""
     import av
     import numpy as np
     from fractions import Fraction
@@ -120,10 +155,10 @@ def join(parts: list[Path], out: Path, fps: float) -> None:
             aus = dst.add_stream("aac", rate=sr)
             aus.layout, aus.codec_context.time_base = "stereo", Fraction(1, sr)
         for i, part in enumerate(parts):
-            starts.append(round(max(0, written - 1) * sr / float(rate)) if sr else 0)  # clip i's frame 0 is the frame shown last
+            starts.append(round(max(0, written - lap) * sr / float(rate)) if sr and i else 0)  # where clip i's frame 0 is shown
             with av.open(str(part)) as src:
                 for k, frame in enumerate(src.decode(video=0)):
-                    if i and k == 0:
+                    if i and k < lap:
                         continue
                     frame = frame.reformat(format="yuv420p")
                     frame.pts, frame.time_base = written, 1 / rate
@@ -138,7 +173,7 @@ def join(parts: list[Path], out: Path, fps: float) -> None:
         for packet in vs.encode():
             dst.mux(packet)
         if sr:
-            sound = mix(pcms, starts, round(written * sr / float(rate)), sr, fps)
+            sound = mix(pcms, starts, round(written * sr / float(rate)), sr, round(lap * sr / float(rate)))
             frame = av.AudioFrame.from_ndarray((np.clip(sound, -1, 1) * 32767).astype(np.int16).T.reshape(1, -1).copy(), format="s16", layout="stereo")
             frame.sample_rate, frame.pts, frame.time_base = sr, 0, Fraction(1, sr)
             for f in av.AudioResampler(format="fltp", layout="stereo", rate=sr).resample(frame):
@@ -148,21 +183,33 @@ def join(parts: list[Path], out: Path, fps: float) -> None:
                 dst.mux(packet)
 
 
-def mix(pcms: list, starts: list[int], total: int, sr: int, fps: float):
-    """The clips' sound [2, samples] laid end to end, each from its start sample: a clip that overlaps the one before
-    crossfades over up to one frame; one that would leave a gap starts 10 ms before the earlier one ends instead
-    (shortcut: up to ~20 ms ahead of its picture, unnoticeable, and it never adds up over the clips)."""
+def mix(pcms: list, starts: list[int], total: int, sr: int, lead: int):
+    """The clips' sound [2, samples] laid end to end, each from its start sample (where its frame 0 is shown). A later
+    clip's first `lead` samples repeat the end of the one before: its level is matched to that stretch (within 6 dB),
+    and it crossfades in over the stretch's last half second, ending where its own picture starts (equal gain where
+    the two agree, equal power where they do not). One that would leave a gap starts 10 ms before the earlier one ends
+    instead (shortcut: a little ahead of its picture, unnoticeable, and it never adds up over the clips)."""
     import numpy as np
 
     sound = np.zeros((2, 0), np.float32)
-    frame, least = max(1, round(sr / fps)), max(1, round(sr / 100))
+    least, fade = max(1, round(sr / 100)), max(1, min(lead, sr // 2))
+    rms = lambda x: float(np.sqrt(np.mean(x ** 2))) if x.size else 0.0  # noqa: E731
     for pcm, at in zip(pcms, starts):
         end = sound.shape[1]
-        at = max(0, min(at, end - least)) if end else 0
-        w = min(end - at, frame, pcm.shape[1])
-        if w > 0:
-            t = np.linspace(0, np.pi / 2, w, dtype=np.float32)
-            sound = np.concatenate([sound[:, :at], sound[:, at:at + w] * np.cos(t) + pcm[:, :w] * np.sin(t), pcm[:, w:]], axis=1)
+        if not end:
+            sound = pcm
+            continue
+        both = min(lead, end - at, pcm.shape[1])
+        if both > 0 and rms(sound[:, at:at + both]) > 1e-4 and rms(pcm[:, :both]) > 1e-4:
+            pcm = pcm * np.float32(np.clip(rms(sound[:, at:at + both]) / rms(pcm[:, :both]), 0.5, 2.0))
+        cut = max(0, min(at + lead - fade, end - least))
+        pcm = pcm[:, max(0, cut - at):]
+        w = min(end - cut, fade, pcm.shape[1])
+        old, new = sound[:, cut:cut + w], pcm[:, :w]
+        t = np.linspace(0, 1, w, dtype=np.float32)
+        if w > 8 and np.corrcoef(old.ravel(), new.ravel())[0, 1] > 0.5:
+            fade_out, fade_in = 1 - t, t
         else:
-            sound = np.concatenate([sound[:, :at], pcm], axis=1)
+            fade_out, fade_in = np.cos(t * np.pi / 2), np.sin(t * np.pi / 2)
+        sound = np.concatenate([sound[:, :cut], old * fade_out + new * fade_in, pcm[:, w:]], axis=1)
     return np.pad(sound[:, :total], ((0, 0), (0, max(0, total - sound.shape[1]))))

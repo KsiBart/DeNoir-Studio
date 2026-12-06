@@ -101,6 +101,6 @@ def test_the_queue_waits_for_each_clip_of_a_long_video_by_its_own_length(monkeyp
         j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 45 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
     finally:
         FakeEngine.run = orig_run
-    assert j["state"] == "done" and asked and set(asked) == {15.0}  # 3 clips of 15 s, never 45 s
+    assert j["state"] == "done" and asked and set(asked) == {12.0}  # 4 clips of 12 s (each repeats a second), never 45 s
     assert engines.clip_seconds(types.SimpleNamespace(kind="video", params={"frames": 121, "fps": 24})) == 5
     assert engines.clip_seconds(types.SimpleNamespace(kind="image", params={"frames": 121})) == 0

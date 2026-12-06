@@ -8,7 +8,8 @@ LTX-2.5-Diffusers' default `transformer/` is the DISTILLED model. It runs on fix
   fast               one stage: 8 sigmas at full resolution
 
 Params: prompt (optional with image: engines.video_prompt), negative_prompt, width, height, frames, fps, seed, fast, image (uploaded start frame: image-to-video),
-last_frame (also return the last frame as a PNG: long_video.py).
+last_frame (also return the clip's tail for the next clip: long_video.py), tail (an upload: start from the previous
+clip's tail, long_video.py).
 The whole pipeline stays on the GPU: on 128 GB+ Macs no CPU offload is needed.
 
 Do not add the repo's distilled LoRA: it is for the full (SFT) transformer; on the distilled one it gave dark,
@@ -19,8 +20,10 @@ import io
 import random
 from pathlib import Path
 
+import numpy as np
 import torch
-from diffusers import LTX2ImageToVideoPipeline, LTX2LatentUpsamplePipeline, LTX2Pipeline
+from diffusers import FlowMatchEulerDiscreteScheduler, LTX2ConditionPipeline, LTX2ImageToVideoPipeline, LTX2LatentUpsamplePipeline, LTX2Pipeline
+from diffusers.pipelines.ltx2.pipeline_ltx2_condition import LTX2VideoCondition
 from diffusers.pipelines.ltx2.latent_upsampler import LTX2LatentUpsamplerModel
 from diffusers.pipelines.ltx2.utils import DEFAULT_NEGATIVE_PROMPT, DISTILLED_SIGMA_VALUES, STAGE_2_DISTILLED_SIGMA_VALUES
 from diffusers.utils import encode_video, load_image
@@ -28,7 +31,7 @@ from huggingface_hub import try_to_load_from_cache
 from PIL import Image
 
 from .. import config, crashlog
-from . import GRID, MEMORY, PREVIEWS, clip_seconds, opaque, output_path, read_ahead, stream, video_prompt
+from . import GRID, MEMORY, PREVIEWS, clip_seconds, opaque, output_path, overlap, read_ahead, stream, video_prompt
 from .memory import cap_torch, empty_torch_cache, free_torch_modules, low_plan
 
 # The snapshot folders the pipeline and the upsampler load (others in the repo, like diffusion_decoder, are unused).
@@ -40,7 +43,7 @@ UNGUIDED = dict(guidance_scale=1.0, audio_guidance_scale=1.0, stg_scale=0.0, aud
 
 class Engine:
     def __init__(self):
-        self._t2v = self._i2v = self._upsample = None
+        self._t2v = self._i2v = self._cond = self._upsample = None
         self._offload = None
         self._files = None
 
@@ -84,6 +87,9 @@ class Engine:
             # Same weights, no second copy. dtype is required: without it from_pipe converts the SHARED modules to
             # float32 in place (66 -> 182 GB, 2026-12-03), which made video slow and ran the Mac out of memory.
             self._i2v = LTX2ImageToVideoPipeline.from_pipe(pipe, dtype=torch.bfloat16)
+            self._cond = LTX2ConditionPipeline.from_pipe(pipe, dtype=torch.bfloat16)  # a long video's later clips
+            # as the pipeline's own copy of the scheduler, plus the tail (LTX2Pipeline and the image one always copy theirs)
+            self._cond.audio_scheduler = SoundScheduler.from_config(pipe.scheduler.config)
         return self._t2v, self._i2v, self._upsample
 
     def _streamed(self, snapshot: Path, progress):
@@ -122,6 +128,7 @@ class Engine:
         if low:
             job.params["low_memory"] = True  # the gallery and the time estimate tell these runs apart
         t2v, i2v, upsample = self._pipes(model.repo, progress, low)
+        cond, sound = self._cond, self._cond.audio_scheduler
         MEMORY["ltx_video"] = torch.mps.current_allocated_memory()
         fast = bool(p.get("fast"))
         seed = int(p.get("seed") if p.get("seed") not in (None, "", -1) else random.randrange(2**31))
@@ -143,23 +150,32 @@ class Engine:
             return cb
 
         image = load_image(opaque(str(config.UPLOADS / p["image"]))) if p.get("image") else None  # a cut-out starts on white
-        pipe = i2v if image is not None else t2v
+        pipe, start = (i2v, {"image": image}) if image is not None else (t2v, {})
+        sound.prefix = None
+        if p.get("last_frame"):  # long_video.py: every clip through the condition pipeline, whose sound scheduler keeps the tail
+            pipe, start = cond, {"conditions": [LTX2VideoCondition(frames=image, index=0)] if image is not None else None}
+        if p.get("tail"):  # long_video.py: the clip opens on the previous clip's last second, picture and sound
+            with np.load(config.UPLOADS / Path(p["tail"]).name) as t:
+                pipe, start = cond, {"conditions": [LTX2VideoCondition(frames=t["frames"], index=0)]}
+                sound.prefix = torch.from_numpy(t["audio"]).to("mps")
+                sound.noise = torch.randn(sound.prefix.shape, generator=torch.Generator("mps").manual_seed(seed), device="mps")
         shared = dict(prompt=video_prompt(p.get("prompt")), negative_prompt=p.get("negative_prompt") or DEFAULT_NEGATIVE_PROMPT,
                       frame_rate=fps, num_frames=frames, generator=torch.Generator("mps").manual_seed(seed),
-                      return_dict=False, **UNGUIDED, **({"image": image} if image is not None else {}))
+                      return_dict=False, **UNGUIDED, **start)
         cap_torch()
         try:
             if fast:
                 video, audio = pipe(width=width, height=height, sigmas=DISTILLED_SIGMA_VALUES, output_type="np",
                                     callback_on_step_end=on_step("", len(DISTILLED_SIGMA_VALUES)), **shared)
             else:
-                # One generator across both stages, so stage 2 continues the noise stream (model card recipe).
+                # One generator across both stages, so stage 2 continues the noise stream (model card recipe). Stage 2 is
+                # told its size: the condition pipeline sizes its mask from width/height, not from the latents.
                 latents, audio_latents = pipe(width=width // 2, height=height // 2, sigmas=DISTILLED_SIGMA_VALUES,
                                               output_type="latent", callback_on_step_end=on_step("Draft", len(DISTILLED_SIGMA_VALUES)), **shared)
                 draft_preview(job, pipe, latents)  # before "Upscaling": the Video screen asks for it once the draft is done
                 progress(done[0] / total * 0.95, "Upscaling")
                 latents = upsample(latents=latents, output_type="latent", return_dict=False)[0]
-                video, audio = pipe(latents=latents, audio_latents=audio_latents, sigmas=STAGE_2_DISTILLED_SIGMA_VALUES,
+                video, audio = pipe(width=width, height=height, latents=latents, audio_latents=audio_latents, sigmas=STAGE_2_DISTILLED_SIGMA_VALUES,
                                     noise_scale=STAGE_2_DISTILLED_SIGMA_VALUES[0], output_type="np",
                                     callback_on_step_end=on_step("Refine", len(STAGE_2_DISTILLED_SIGMA_VALUES)), **shared)
         except RuntimeError as e:
@@ -174,15 +190,19 @@ class Engine:
         encode_video(video[0], fps=fps, output_path=str(out), audio=audio[0].float().cpu(),
                      audio_sample_rate=t2v.vocoder.config.output_sampling_rate)
         job.params["seed"] = seed
-        if p.get("last_frame"):  # long_video.py: the next clip starts from this frame, never through the video codec
-            last = output_path(job, "png", 1)
-            Image.fromarray((video[0][-1] * 255).round().clip(0, 255).astype("uint8")).save(last)
-            return [out, last]
+        if p.get("last_frame"):  # long_video.py: the next clip starts from this tail, never through the video codec
+            n = overlap(fps)
+            per_s = t2v.audio_sampling_rate / t2v.audio_hop_length / t2v.audio_vae_temporal_compression_ratio  # 25 at 16 kHz
+            tail = output_path(job, "npz", 1)
+            with open(tail, "wb") as f:  # the last n frames and the sound latents from where the first of them is shown
+                np.savez(f, frames=(video[0][-n:] * 255).round().clip(0, 255).astype("uint8"),
+                         audio=sound.last[:, round((frames - n) / fps * per_s):].float().cpu().numpy())
+            return [out, tail]
         return [out]
 
     def unload(self):
-        pipes = [p for p in (self._t2v, self._upsample) if p is not None]  # _i2v shares _t2v's modules
-        self._t2v = self._i2v = self._upsample = None
+        pipes = [p for p in (self._t2v, self._upsample) if p is not None]  # _i2v and _cond share _t2v's modules
+        self._t2v = self._i2v = self._cond = self._upsample = None
         MEMORY.pop("ltx_video", None)
         free_torch_modules(m for p in pipes for m in p.components.values() if isinstance(m, torch.nn.Module))
         if getattr(self, "_files", None):  # engines made without __init__ in tests have none
@@ -192,6 +212,24 @@ class Engine:
 
         gc.collect()
         empty_torch_cache()
+
+
+class SoundScheduler(FlowMatchEulerDiscreteScheduler):
+    """The pipelines' audio scheduler, plus a long video's sound continuity. LTX conditions the picture on frames but
+    the sound on nothing, so a later clip's first second of sound latents is held on the previous clip's last second:
+    after every step they are replaced by the known latents noised to the step's level (RePaint-style). `last` keeps the
+    finished latents (packed, normalized), which the next clip's tail is cut from."""
+
+    prefix = noise = last = None
+
+    def step(self, model_output, timestep, sample, *args, **kwargs):
+        out = super().step(model_output, timestep, sample, *args, **kwargs)
+        x = out[0] if isinstance(out, tuple) else out.prev_sample
+        if self.prefix is not None:
+            n, sigma = min(self.prefix.shape[1], x.shape[1]), self.sigmas[self.step_index].to(x.device, x.dtype)
+            x[:, :n] = (self.prefix[:, :n] * (1 - sigma) + self.noise[:, :n] * sigma).to(x.dtype)
+        self.last = x
+        return out
 
 
 def draft_preview(job, pipe, latents) -> None:
