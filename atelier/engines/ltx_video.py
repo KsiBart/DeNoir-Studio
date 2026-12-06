@@ -157,14 +157,14 @@ class Engine:
         if p.get("tail"):  # long_video.py: the clip opens on the previous clip's last second, picture and sound
             with np.load(config.UPLOADS / Path(p["tail"]).name) as t:
                 pipe, start = cond, {"conditions": [LTX2VideoCondition(frames=t["frames"], index=0)]}
+                sound.prefix = torch.from_numpy(t["audio"]).to("mps")
+            sound.noise = torch.randn(sound.prefix.shape, generator=torch.Generator("mps").manual_seed(seed), device="mps")
             if p.get("anchor"):  # who and where, from the very start: a keyframe inside the repeated second, whose
                 # frames the join drops, so it steers the faces and the place without showing (2026-12-06: faces
                 # 0.68-0.55 ArcFace to the start image over clips 2-5 instead of 0.59-0.49, saturation 16 not 12).
                 # shortcut: measured on a man standing at a ferry railing; check a walking shot before trusting it there
                 first = load_image(opaque(str(config.UPLOADS / Path(p["anchor"]).name)))
                 start["conditions"].append(LTX2VideoCondition(frames=first, index=(overlap(fps) - 1) // 8 - 1))
-                sound.prefix = torch.from_numpy(t["audio"]).to("mps")
-                sound.noise = torch.randn(sound.prefix.shape, generator=torch.Generator("mps").manual_seed(seed), device="mps")
         shared = dict(prompt=video_prompt(p.get("prompt")), negative_prompt=p.get("negative_prompt") or DEFAULT_NEGATIVE_PROMPT,
                       frame_rate=fps, num_frames=frames, generator=torch.Generator("mps").manual_seed(seed),
                       return_dict=False, **UNGUIDED, **start)
