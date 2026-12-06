@@ -35,6 +35,13 @@ class Model:
     license_url: str | None = None
     peak_gb: float = 0  # memory a job takes at its peak, model load included (M5 Ultra, bf16); engines/memory.py waits for it
     gb_per_mp: float = 0  # more memory per output megapixel above the first, on top of peak_gb (memory.need, engines.output_megapixels)
+    # low-memory mode (docs/LOW_MEMORY.md, engines/stream.py): (plan, peak_gb, gb_per_mp) best quality first, measured
+    # like peak_gb; memory.low_plan picks the first that fits the Mac. () = no low-memory path
+    low_plans: tuple = ()
+    # first time estimate before this Mac has run the model, per mode ("full" or a low plan): seconds at the defaults on
+    # the reference Mac (M5 Ultra, 64 GPU cores, weights in RAM) and GB read from the drive per run. Video: {"best", "fast"}.
+    seconds: dict = field(default_factory=dict)
+    drive_gb: dict = field(default_factory=dict)
 
 
 CATALOG: list[Model] = [
@@ -48,6 +55,11 @@ CATALOG: list[Model] = [
         size_gb=33.1,
         peak_gb=48,  # up to 1 MP, with mlx_image.CACHE_GB: 2026-12-05 peaks 43.7-46.6 GB (1024², 1360x768, edit, extend)
         gb_per_mp=13,  # VAE decode: 2048² (4.2 MP) peaked at 87.3 GB, 85 of them in use; 1 MP at 42.7 in use
+        # low-memory mode, 2026-12-06 (docs/LOW_MEMORY.md): text encoder read layer by layer, tiled decode, and the
+        # transformer in 8-bit (13.8 GB at 1 MP, 13.5 at 2048² on Turbo) or read block by block every step (7.1 / 6.7 GB)
+        low_plans=(("q8", 14, 0.3), ("stream", 7.5, 0.1)),
+        seconds={"full": 34, "q8": 33, "stream": 75},
+        drive_gb={"q8": 14, "stream": 586},  # the text encoder once per new prompt; streamed: + 41 passes of 14.2 GB
         defaults={"steps": 40, "guidance": 1.0, "width": 1024, "height": 1024},
         license_url="https://huggingface.co/Qwen/Qwen-Image-2.1",
     ),
@@ -61,6 +73,9 @@ CATALOG: list[Model] = [
         size_gb=32.5,
         peak_gb=48,  # same weights and peaks as the base model (measured on Turbo, 2026-12-05)
         gb_per_mp=13,
+        low_plans=(("q8", 14, 0.3), ("stream", 7.5, 0.1)),
+        seconds={"full": 9, "q8": 11, "stream": 17},  # the app's own runs, model load included
+        drive_gb={"q8": 14, "stream": 140},  # 9 passes of the transformer (text cache + 8 steps)
         defaults={"steps": 8, "guidance": 1.0, "width": 1024, "height": 1024},
         license_url="https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo",
     ),
@@ -73,6 +88,11 @@ CATALOG: list[Model] = [
         repo="Lightricks/LTX-2.5-Diffusers",
         size_gb=62,
         peak_gb=72,
+        # low-memory mode, 2026-12-06: text encoder, connectors and transformer read block by block, 5 s at 1280x704:
+        # 18.2 GB in the app (MPS capped at 16 GB, next block read ahead), frames identical to the full path
+        low_plans=(("stream", 18, 0),),
+        seconds={"full": {"best": 51, "fast": 77}, "stream": {"best": 76, "fast": 85}},  # fast: 115 measured without read-ahead
+        drive_gb={"stream": {"best": 470, "fast": 328}},
         ignore=("transformer_full/*", "*distilled-lora*", "prompt_enhancer/*", "README.md", ".gitattributes"),
         defaults={"width": 1280, "height": 704, "frames": 121, "fps": 24},
         license_url="https://huggingface.co/Lightricks/LTX-2.5-Diffusers",
@@ -87,6 +107,10 @@ CATALOG: list[Model] = [
         size_gb=17,
         peak_gb=46,  # up to a 1 MP output; 2026-12-05 footprints: weights and work 24 GB + the MLX cache it may keep
         gb_per_mp=16,  # cache per output MP: less slows it (4.2 MP: 14 s with 67 GB, 27 s with 16); uncapped it took 74-114 GB at any size
+        # low-memory mode, 2026-12-06: 8-bit / 4-bit with a 1 GB cache, ×2 to 1 MP: 16.9 / 12.9 GB, 12.3 / 12.4 s (bf16
+        # 24.6 GB, 12.0 s); 54.6 / 35.4 dB from bf16, no visible change. Per MP: the engine's GB_PER_MP of working memory
+        low_plans=(("q8", 17, 5), ("q4", 13, 5)),
+        seconds={"full": 12, "q8": 12, "q4": 12},
         ignore=("*fp8*", "*3b*", "*sharp*", "README.md", ".gitattributes"),
         license_url="https://huggingface.co/ByteDance-Seed/SeedVR2-7B",
     ),
@@ -175,7 +199,27 @@ def status(model: Model) -> dict:
         p = {"state": "installed"}
     elif not p and model.repo and (done := _bytes_in(repo_dir(model) / "blobs")):  # stopped before the app quit: Resume goes on
         p = {"state": "paused", "done": done, "total": int(model.size_gb * 1e9)}
-    return asdict(model) | {"status": p or {"state": "available"}, "update": _updates.get("models", {}).get(model.id)}
+    from .engines.memory import low_plan  # psutil and config only, no framework
+
+    plan = low_plan(model)
+    return asdict(model) | {"status": p or {"state": "available"}, "update": _updates.get("models", {}).get(model.id),
+                            "low_memory": plan is not None, "estimate_s": estimate(model, plan or "full")}
+
+
+REFERENCE_GPU_CORES = 64  # the Mac Model.seconds were measured on
+DRIVE_GBPS = 3  # shortcut: a guess for a small Mac's internal SSD (this Mac: 13 internal, 1 on USB); the first run corrects it
+
+
+def estimate(model: Model, mode: str):
+    """Seconds a job takes on this Mac before it has run one: the reference time scaled by GPU cores, plus reading the
+    streamed weights from the drive in low-memory mode. shortcut: cores ignore chip generations; history replaces it."""
+    if mode not in model.seconds:
+        return None
+    scale = REFERENCE_GPU_CORES / max(1, config.TIER.get("gpu_cores") or REFERENCE_GPU_CORES)
+    drive = model.drive_gb.get(mode, 0)
+    if isinstance(model.seconds[mode], dict):
+        return {k: round(v * scale + (drive.get(k, 0) if isinstance(drive, dict) else drive) / DRIVE_GBPS) for k, v in model.seconds[mode].items()}
+    return round(model.seconds[mode] * scale + drive / DRIVE_GBPS)
 
 
 def _volume(path) -> str:

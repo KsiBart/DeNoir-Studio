@@ -19,11 +19,13 @@ from PIL import Image
 
 from .. import config
 from . import output_path, upscale_factor
-from .memory import GB, cap_mlx, need, release_mlx
+from .memory import GB, cap_mlx, low_plan, need, release_mlx
 
 WORKING_GB = 30  # footprint besides the cache: 24 GB measured, plus a margin
 GB_PER_MP = 5.0  # measured ~4.6, plus a margin
 MIN_FACTOR = 1.25  # less than this is not worth a job
+QUANTIZE = {"q8": 8, "q4": 4}  # low-memory plans (docs/LOW_MEMORY.md): 1 MP out peaked at 16.9 / 12.9 GB, 24.6 in bf16
+LOW_CACHE_GB = 1  # and the cache held to 1 GB: as fast (12.0-12.4 s for 1 MP out, 2026-12-06)
 
 
 def factor(width: int, height: int, scale: float, free_bytes: int | None = None) -> float:
@@ -39,6 +41,7 @@ def factor(width: int, height: int, scale: float, free_bytes: int | None = None)
 class Engine:
     def __init__(self):
         self._model = None
+        self._bits = None  # the loaded model's quantization (None = bf16)
 
     def run(self, job, model, progress):
         try:
@@ -55,8 +58,13 @@ class Engine:
             alpha = im.convert("RGBA").getchannel("A") if transparent else None  # SeedVR2 works on RGB: put it back after
         progress(0.05, "Loading the upscaler")
         cap_mlx()  # before loading and before every job (engines/memory.py)
-        if self._model is None:
-            self._model = SeedVR2(model_config=ModelConfig.seedvr2_7b())
+        plan = low_plan(model, w * h * upscale_factor(w, h, p.get("scale", 2)) ** 2 / 1e6)  # as engines.output_megapixels
+        bits = QUANTIZE.get(plan)
+        if plan:
+            job.params["low_memory"] = True
+        if self._model is None or bits != self._bits:
+            self.unload()
+            self._model, self._bits = SeedVR2(quantize=bits, model_config=ModelConfig.seedvr2_7b()), bits
         limit = cap_mlx()
         free = limit - mx.get_active_memory() - mx.get_cache_memory() if limit else None
         f = factor(w, h, p.get("scale", 2), free)
@@ -64,7 +72,7 @@ class Engine:
             raise RuntimeError(f"Not enough free memory to upscale {w}×{h} right now ({(free or 0) / 2**30:.0f} GB free). "
                                "Unload models or close other apps, then try again.")
         progress(0.3, f"Upscaling ×{round(f, 2):g} to about {int(w * f)}×{int(h * f)}")  # the model rounds the size a little
-        previous = mx.set_cache_limit(max(0, need(model, w * h * f * f / 1e6) - WORKING_GB * GB))
+        previous = mx.set_cache_limit(LOW_CACHE_GB * GB if plan else max(0, need(model, w * h * f * f / 1e6) - WORKING_GB * GB))
         try:
             result = self._model.generate_image(seed=random.randrange(2**31), image_path=str(src), resolution=ScaleFactor(f))
         finally:
