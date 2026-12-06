@@ -6,7 +6,7 @@
 //       make: only the composer's job-starting button (Generate, Generate video, Swap face), full width, kbd "⌘↩".
 //       primary: at most one per view, card or sheet. danger: red text, never filled.
 //   makeRow(btn, reason) -> <div>          the Make button with its one-line reason under it;
-//       row.setReason(text, disabled): "Install a video model first" (disabled) or "One job is running · this one joins the queue".
+//       row.setReason(text, disabled): "Install a video model first" (disabled) or "Joins the queue · Waiting #2" (queueLine).
 //   icon(name) -> <span>                    ICONS: more, download, trash, stop, queue, alert, close, plus, image, video, face,
 //       upscale, cutout, extend, edit, animate, refine, swap, copy, finder, reuse, info, open, chevron, sparkle
 //   moreMenu(items, opts) -> <button>      the ⋯ icon button ("More"). items: [{label, icon, run, kbd, title, disabled, danger, href}]
@@ -52,6 +52,7 @@
 //   faceLockNote(job, index?) -> "Face not locked · <reason>" | ""  (index: that output's note)   faceLockLine(job) -> <p class="lock-note"> (amber) | null
 //   waitingIndex(job) -> n                  "Waiting #n": its place among the waiting jobs only (1-based), 0 if not waiting
 //   waitingCount(screen?) -> n              waiting jobs, all or one screen's ("image", "video", "faceswap", "avatars")
+//   queueLine() -> "Joins the queue · Waiting #3" | ""   a job about to be sent: where it lands (make lines, Extend, the toast)
 //   stopButton(job, {title, compact, attrs}) -> <button>   the secondary "Stop" with a red ■, for any running or waiting job
 //   switchRow({label, effect, checked, onChange, disabled, reason, key}) -> <label class="switch-row">   an on/off option:
 //       the name, its one-line effect, a switch; disabled shows `reason` as text. row.input is the checkbox.
@@ -553,6 +554,8 @@ const waitingJobs = () => {
 };
 export const waitingIndex = (job) => waitingJobs().findIndex((j) => j.id === job.id) + 1;
 export const waitingCount = (screen) => waitingJobs().filter((j) => !screen || screenOf(j.kind) === screen).length;
+// A new job's place before it is sent, for the make lines and the toast (R2: one number, "Waiting #n"): "" when the Mac is free
+export const queueLine = () => [...state.jobs.values()].some((j) => j.state === "running" || j.state === "queued") ? `Joins the queue · Waiting #${waitingCount() + 1}` : "";
 
 export function stopButton(job, { title, compact = true, attrs = {} } = {}) {
   return button("secondary", "Stop", { icon: "stop", compact, attrs,

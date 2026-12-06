@@ -646,8 +646,8 @@ export async function generate(kind, form, params, button) {
   button.setAttribute("aria-busy", "true"); // keeps the Make gradient: busy, not unavailable
   try {
     const job = await api.submit(kind, form.model, params);
-    const ahead = [...state.jobs.values()].filter((j) => j.id !== job.id && (j.state === "running" || j.state === "queued")).length;
-    if (ahead) toast(`Queued · ${ahead} ${ahead === 1 ? "job" : "jobs"} ahead`);
+    const busy = [...state.jobs.values()].some((j) => j.id !== job.id && (j.state === "running" || j.state === "queued"));
+    if (busy && job.state === "queued") toast(`Joins the queue · Waiting #${waitingIndex(job) || [...state.jobs.values()].filter((j) => j.id !== job.id && j.state === "queued").length + 1}`); // the place the tile shows
   } catch (e) {
     toast(e.message, true);
   } finally {

@@ -3,7 +3,7 @@
 // Redraw it (image to image, "How much changes"). Refine in Image lands in that well, visible.
 import { api, jobsOf, state, subscribe, teamOf } from "../store.js";
 import { chooseLine, dropZone, h, slider, toast } from "../ui.js";
-import { button, icon, makeRow, missingModel, rovingFocus } from "../kit.js";
+import { button, icon, makeRow, missingModel, queueLine, rovingFocus } from "../kit.js";
 import { aspectOf, avatarPicker, fit, generate, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withPeople, withStyle } from "./studio.js";
 import { enhancer } from "./enhance.js";
 
@@ -75,10 +75,10 @@ export function imageView() {
     const edit = !!form.edit_image, av = form.avatars?.length > 0;
     if (!form.prompt.trim() && !av) { go.disabled = true; why.textContent = edit ? "Say what to change in the photo" : "Write a prompt, or pick one under Try"; return; }
     go.disabled = false;
-    const n = form.count || 1, ahead = [...state.jobs.values()].filter((j) => j.state === "running" || j.state === "queued").length;
+    const n = form.count || 1, queued = queueLine();
     const shape = edit ? "the photo's shape" : form.ratio || `${form.width}×${form.height}`;
     why.replaceChildren(h("b", {}, `${n} ${n === 1 ? "image" : "images"}`), ` · ${shape} · `,
-      ...(ahead ? [`joins the queue · ${ahead} ahead`] : [edit ? "" : `${form.width}×${form.height} · `, h("b", {}, about(estimate())), lowMemory() ? " on this Mac · low-memory mode" : " on this Mac"]));
+      ...(queued ? [queued] : [edit ? "" : `${form.width}×${form.height} · `, h("b", {}, about(estimate())), lowMemory() ? " on this Mac · low-memory mode" : " on this Mac"]));
   };
   go.addEventListener("make-ready", showFoot);
 

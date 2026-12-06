@@ -1,7 +1,7 @@
 import { chooseLine, dropZone, h, toast } from "../ui.js";
 import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withChips, withPeople } from "./studio.js";
 import { api, jobsOf, setting, state, subscribe, teamOf } from "../store.js";
-import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, rovingFocus, statusText, stopButton, waitingIndex } from "../kit.js";
+import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, queueLine, rovingFocus, statusText, stopButton, waitingIndex } from "../kit.js";
 import { openQueue } from "./queue.js";
 import { enhancer, hint as chips } from "./enhance.js";
 
@@ -257,13 +257,13 @@ export function videoView() {
     const empty = !form.prompt.trim(); // a start image may go without a prompt (owner, 2026-12-06); without one a prompt is needed
     if (empty && !form.image) return foot.setReason("Write a prompt, or add a start image", true);
     if (!go.hasAttribute("aria-busy")) go.disabled = false; // not while generate() adds it to the queue
-    const busy = [...state.jobs.values()].some((j) => j.state === "running" || j.state === "queued");
+    const busy = queueLine();
     const cont = form.image && form.from; // one line: the size makes way for the queue or the continued clip
     const chipped = !setting("prompt_helper") && (chips.camera || chips.motion);
     const clips = clipsOf(form.seconds, form.fps).length; // a long video says how it is made
     why.replaceChildren(empty ? `No prompt: the photo moves ${chipped ? "as Camera and Motion say" : "naturally"} · ` : "",
       `${form.seconds} s${clips > 1 ? `, ${clips} clips joined` : ""} · ${form.ratio || shapeOf(form)} · ${busy || cont || empty || clips > 1 ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
-      h("b", {}, about(estimate(form.fast))), cont ? " · continues a clip" : busy ? " · joins the queue" : lowMemory() ? " on this Mac · low-memory mode" : " on this Mac");
+      h("b", {}, about(estimate(form.fast))), cont ? " · continues a clip" : busy ? ` · ${busy}` : lowMemory() ? " on this Mac · low-memory mode" : " on this Mac");
   };
 
   // a segmented control: one tab stop, arrows move, ↩ / Space pick
