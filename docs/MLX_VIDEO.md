@@ -164,7 +164,7 @@ process at 18.6–19.5 GB. 16 GB needs step 2's VAE and text encoder on MLX; 24 
 | Engine integration | `ltx_video.py` gets the MLX transformer behind the plan (`low_plans`: `q8` resident · `q8-stream` · `q4-stream`), real peaks in `models.py`/`memory.py`, progress / cancel / unload, text and image to video, Fast and Best, `last_frame` for long video; tests | 2 |
 | Dependency | `ltx-core-mlx` is git-only and pulls `mlx-lm`: vendor the ~10 files used (MIT notice) or keep the pinned git group | 0.5 |
 | Block files | write the pre-quantized block files on first use (20 s, 10–19 GB on the models drive, disk check, rebuilt when the model updates) or quantize at load when not streaming | 1 |
-| VAE decode, audio VAE, vocoder, upsampler on MLX | ltx-core-mlx has all four with tiled decode: key maps from the diffusers files, verify against torch, decode straight to uint8 frames into the encoder (no float32 copy of the clip) | 3–4 |
+| VAE decode, audio VAE, vocoder, upsampler on MLX | **ported and verified** ("Step 2 · decode" below); wiring into `ltx_video.py` left | ~~3–4~~ 1 |
 | Text encoder (Gemma) + connectors on MLX | ltx-core-mlx has the Gemma encoder and the connectors: key maps, 8-/4-bit, verify embeddings; removes the 24 GB torch stream per prompt and torch's buffers | 3 |
 | Torch out of the video path | follows from the two rows above: −3–5 GB of runtime footprint | 0.5 |
 | Long video | 10 / 15 s clips: activations grow ~linearly (measure at the 24 GB budget), per-clip memory numbers for the queue | 1 |
@@ -231,7 +231,120 @@ progress as the job's first stage, Cancelled passes through), then `blocks.Strea
 resident)`; offer "remove prepared files" with the model's removal (Models screen: delete
 `<models>/mlx-video/<name>-*` when LTX-2.5 is removed); count the 10–19 GB in the model's disk size / install check.
 
+## Step 2 · decode
+
+Code: `atelier/engines/mlx_video/decode.py` (not wired into the app), `tests/test_mlx_video_decode.py`,
+`scripts/mlx_video_decode_check.py` (run through `scripts/mlx_video_run.sh` with `SCRIPT=`).
+
+### What it is
+
+ltx-core-mlx's video VAE decoder, audio VAE decoder, vocoder with bandwidth extension and x2 latent upsampler, built
+from the installed diffusers `config.json` files (a config the port does not support fails loudly) and loaded from the
+installed diffusers weights through a key map (encoders and unused tensors are never read). Torch in, torch out, so
+the diffusers pipeline can hand over what it returns with `output_type="latent"`:
+
+| Function | Takes | Gives |
+|---|---|---|
+| `decode_video(load_video_decoder(snap/"vae"), latents, cache_gb=2)` | denormalized latents `[1, 128, F, h, w]` | an iterator of uint8 frames `[8, 32h, 32w, 3]` (first 9) on the CPU: feed it to `diffusers.utils.encode_video`, which takes an iterator; no float32 copy of the clip |
+| `decode_audio(load_audio_decoder(snap/"audio_vae"), load_vocoder(snap/"vocoder"), latents)` | denormalized audio latents `[B, 8, T, 16]` | float32 waveform `[B, 2, samples]` at `vocoder.sample_rate` (48 kHz) |
+| `upsample(load_upsampler(snap/"latent_upsampler"), latents)` | denormalized stage-1 latents | stage-2 latents, on the input's device and dtype (as `LTX2LatentUpsamplePipeline(..., output_type="latent")`) |
+
+The video decode uses **diffusers' own tiling** as `ltx_video.py` sets it (`enable_tiling()` + framewise: 3 latent
+frames every 1 with 8 frames blended, 512 px tiles every 448 px with 64 px blended), the same tiles and blends, so it
+matches torch tile for tile and memory is one 3-latent-frame 512 px tile at any length. Weights: video decoder bf16,
+audio VAE and vocoder float32 (below), upsampler bf16 (1 GB, load it for the upsample step only).
+
+Three things differ from ltx-core-mlx as shipped, each found against diffusers on the real weights in float32 on the
+CPU and kept as a test:
+
+- its anti-aliased `UpSample1d` pads after inserting the zeros where diffusers pads before: over the vocoder's 108
+  chained activations that cost the waveform 21 dB of SNR. `decode.UpSample1d` does diffusers' version: 85 dB (base
+  vocoder 93 dB);
+- its vocoder always ends the 16 kHz stage in `tanh`; LTX-2.5's config says none (diffusers follows the config, so do we);
+- whole decoder stages and the vocoder built as one lazy graph held 2.3× the activations (8.2 GB MLX peak per tile,
+  8 GB for 15 s of audio); evaluating after every residual block / upsampling stage: 3.6 / 2.8 GB, same speed.
+
+### Method
+
+Same latents into both: the step-1 torch clip (`t-full.mp4`, fictional ferry scene, 121 frames, 1280×704) encoded by
+the installed torch VAE / audio VAE encoders (`prep`); 15 s = the clip forward, back, forward (361 frames, 46 latent
+frames, no cut) with its sound three times; stage-1 latents = the clip at 640×352. Torch = the app's path (MPS, bf16,
+tiled + framewise, postprocess and rounding as `encode_video`); MLX = `decode.py` with frames written to disk as they
+come and the MP4 encoded after (both untimed in torch). One process per engine and length, GPU rules as step 1. Peak =
+process physical footprint sampled every 0.1 s; "MLX peak" = `mx.get_peak_memory()` (weights included). Audio
+reference: the whole audio path in float32 on the CPU.
+
+### Results (M5 Ultra; small Macs' GPUs are 6–8× slower in compute)
+
+| 1280×704 | torch (app) | MLX |
+|---|---|---|
+| video decode 5 s (121 frames) | 11.1 s, process peak **14.6 GB** | 43.1 s, process peak **5.7 GB** (MLX peak 5.4) |
+| video decode 15 s (361 frames) | 34.0 s, process peak **30.7 GB** | 134.7 s, process peak **5.8 GB** (MLX peak 5.4) |
+| audio 5 s / 15 s | 0.3 / 1.1 s | 1.0 / 2.6 s, MLX peak 3.8 / 5.1 GB |
+| latent upsample (5 s, stage 1 → 2) | 0.14 s | 0.5 s, MLX peak 3.4 GB (incl. its 1 GB of weights) |
+| MP4 encode from the frames | — | 0.55 / 1.4 s |
+| after loading the decoders | process 3.6 GB (2.7 without the upsampler) | process 2.0 GB, MLX 1.6 GB (+1 GB upsampler while it runs) |
+
+Torch's peak grows with the clip (it holds the whole clip, then a float32 copy); MLX's does not (frames leave 8 at a
+time). The decode fits the ~6 GB target at any length.
+
+| Verification (same latents) | 5 s | 15 s |
+|---|---|---|
+| video, PSNR per frame, mean (min) | 53.1 dB (52.2) | 53.1 dB (52.2) |
+| video, SSIM per frame (luma), mean (min) | 0.9971 (0.9967) | 0.9970 (0.9967) |
+| video, largest pixel difference (of 255) | 12 | 12 |
+| audio loudness (EBU R128): torch / float32 ref / MLX | −36.8 / −36.8 / −36.8 LUFS | −36.8 / −36.8 / −36.8 LUFS |
+| waveform SNR, MLX vs float32 reference | 25.7 dB | 21.1 dB |
+| waveform SNR, torch app vs float32 reference | 10.1 dB | 10.4 dB |
+| waveform SNR, MLX vs torch app | 10.1 dB | 10.2 dB |
+| upsampler output, cosine vs torch | 0.99971 (3.9 % mean abs diff, bf16 both) | — |
+
+- **Video**: the same frames up to bf16 rounding between Metal kernels (53 dB, invisible); float32 on the CPU, one
+  tile, MLX against diffusers: 120 dB, so the port itself is exact.
+- **Audio**: loudness identical. Waveform SNR is low between any two bf16 runs, torch's own included: the audio VAE's
+  bf16 mel is 54 dB from a float32 one, and the vocoder turns that into another phase of the same sound (torch's bf16
+  app path is 10 dB from float32). So the MLX audio VAE and vocoder run in float32 (120 + 520 MB of weights): MLX is
+  then 21–26 dB from the float32 reference, closer than the app is today.
+- **Upsampler**: bf16 rounding (cosine 0.9997, like the transformer's bf16 step); float32 CPU parity 103 dB.
+
+**Speed.** The MLX video decode is 4× slower than torch here, and not because of compute: with MLX's buffer cache at
+0, every activation is a fresh Metal allocation; torch's allocator keeps them (that is its 14.6 / 30.7 GB). The
+cache trades memory for speed (5 s clip; MLX peak 4.8 GB in every row):
+
+| `cache_gb` | 0 | 1 | **2 (default)** | 3 | 4 | 6 | unbounded |
+|---|---|---|---|---|---|---|---|
+| decode s | 54.6 | 43.7 | 43.5 | 40.0 | 36.9 | 30.9 | 11.0 |
+| process peak GB | 3.4 | 4.3 | 5.2 | 6.0 | 6.9 | 8.9 | 25.3 |
+
+Tried and dropped: compiling the residual blocks (`mx.compile`: slower) and decoding several time steps at once with
+tiles of one shape back to back (5 %). Real gains would need fewer, larger tiles (each latent frame is decoded three
+times in diffusers' scheme), which no longer matches torch's tiles exactly.
+
+### Left for wiring (not done here: `ltx_video.py` / `long_video.py` belong to another workflow)
+
+- Both stages `output_type="latent"`; `upsample()` in place of `LTX2LatentUpsamplePipeline`; `decode_video()` into
+  `encode_video()` (iterator) with `decode_audio()`'s waveform and `vocoder.sample_rate`; `last_frame` = the last
+  frame of the last chunk; `draft_preview` = `decode._forward` on the first latent frame.
+- Do not load the torch `vocoder`, `audio_vae` decoder or `latent_upsampler`. The torch **VAE encoder is still needed**
+  for image-to-video (the start image) and the pipeline reads the VAE's config and latent statistics: keep the VAE
+  object or port ltx-core-mlx's `VideoEncoder` the same way (not done).
+- `cache_gb` from the job's memory budget (`memory.usable` minus the decoder's ~5.5 GB); progress and `Cancelled`
+  between chunks (one chunk = 8 frames, ~3 s here); call `mx.clear_cache()` after the MLX transformer and before the
+  decode (the two must not overlap); real peaks into `models.py` / `memory.py`.
+
+### Risks
+
+- Slower decode on small Macs: 43 s per 5 s clip here at the 2 GB cache; with a 6–8× slower GPU the compute part
+  (≈11 s) becomes 70–90 s. Cache size and tiling are the levers (above).
+- `decode.py` uses ltx-core-mlx internals (`VideoDecoder._upsample_config`, `VocoderWithBWE._resampler`, module
+  layouts); a version bump can break them. The vendored copy stays at fb838fb; the tests build every part from a config and
+  compare it with diffusers.
+- The latents were encoded from a generated clip, not generated: realistic, but not the denoiser's exact
+  distribution. A VAE config with other compression ratios (the tile sizes assume 32 / 8) is refused.
+- Peaks were sampled every 0.1 s on a 256 GB Mac; a 16 GB Mac has no headroom for the 25 GB unbounded-cache path,
+  so never set `cache_gb` from total RAM.
+
 ## Files and clean-up
 
-The experiment wrote only to the scratchpad: captured inputs (35 MB), clips and logs. The temporary pre-quantized
+Step 2 wrote latents, frames and clips (≈2.5 GB) to the scratchpad and deleted them after the runs. The experiment wrote only to the scratchpad: captured inputs (35 MB), clips and logs. The temporary pre-quantized
 block files (10 + 11 + 19 GB on the internal SSD) were deleted after the runs. The installed model was only read.
