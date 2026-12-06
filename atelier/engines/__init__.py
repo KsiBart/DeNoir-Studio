@@ -58,6 +58,16 @@ def upscale_factor(width: int, height: int, scale: float) -> float:
     return min(float(scale), UPSCALE_MAX_SIDE / max(width, height))
 
 
+def clip_seconds(work) -> float:
+    """A video job's (or one long-video clip's) length in seconds, which its memory need grows with (memory.need,
+    Model.gb_per_s); 0 for other jobs and when no length was sent (the model's default)."""
+    p = work.params
+    try:
+        return (float(p["frames"]) - 1) / float(p.get("fps") or 24) if work.kind == "video" and p.get("frames") else 0.0
+    except (TypeError, ValueError):  # the engine reports a bad length; the memory guard must not fail the job
+        return 0.0
+
+
 def output_megapixels(work) -> float:
     """The output size in megapixels of an upscale or a text-to-image job, which their memory need grows with
     (memory.need); 0 for other jobs (an edit or extend works at ~1 MP)."""

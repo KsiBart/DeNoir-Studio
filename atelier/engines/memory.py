@@ -136,34 +136,39 @@ def usable() -> int:
     return min(WIRED or int(total * (2 / 3 if total <= 36 * GB else 3 / 4)), total - RESERVE)
 
 
-def full_need(model, megapixels: float = 0) -> float:
-    """GB the full path (all weights on the GPU) takes at its peak: the measured peak plus gb_per_mp above 1 MP."""
-    return model.peak_gb + model.gb_per_mp * max(0.0, megapixels - 1)
+def full_need(model, megapixels: float = 0, seconds: float = 0) -> float:
+    """GB the full path (all weights on the GPU) takes at its peak: the measured peak plus gb_per_mp above 1 MP, and
+    for a video gb_per_s for each second of clip above the model's default length (what peak_gb was measured at)."""
+    d = model.defaults
+    longer = max(0.0, seconds - (d["frames"] - 1) / d["fps"]) if seconds and "frames" in d else 0.0
+    return model.peak_gb + model.gb_per_mp * max(0.0, megapixels - 1) + model.gb_per_s * longer
 
 
-def low_plan(model, megapixels: float = 0, extra_gb: float = 0) -> str | None:
+def low_plan(model, megapixels: float = 0, extra_gb: float = 0, seconds: float = 0) -> str | None:
     """The low-memory plan a job of `model` runs with (docs/LOW_MEMORY.md), None for the full path. Settings →
     Low-memory mode Off: never; On: always; Auto: when the full path does not fit this Mac. The plan is the first of
     model.low_plans (best quality first) that fits, else the smallest. extra_gb: what this kind of job takes above
     the plan's peak (an image edit: mlx_image.EDIT_EXTRA_GB).
-    shortcut: need() leaves extra_gb out (the queue does not tell edits apart); a small Mac caps the wait below it."""
+    seconds: a video clip's length (engines.clip_seconds): a long clip may not fit the full path where a short one does.
+    shortcut: need() leaves extra_gb out (the queue does not tell edits apart); a small Mac caps the wait below it.
+    shortcut: a plan's own peak does not grow with the clip's length (only 5 s was measured streamed); measure it if a long streamed clip runs out"""
     if not model.low_plans or (choice := config.settings()["low_memory"]) == "off":
         return None
     room = usable()
-    if choice == "auto" and full_need(model, megapixels) * GB <= room:
+    if choice == "auto" and full_need(model, megapixels, seconds) * GB <= room:
         return None
     sizes = [(name, peak + extra_gb + per * max(0.0, megapixels - 1)) for name, peak, per in model.low_plans]
     return next((name for name, gb in sizes if gb * GB <= room), sizes[-1][0])
 
 
-def need(model, megapixels: float = 0) -> int:
+def need(model, megapixels: float = 0, seconds: float = 0) -> int:
     """Bytes a job of `model` needs free before its model loads: its measured peak, plus model.gb_per_mp for each
     output megapixel above the first (upscale, text to image), or the same for its low-memory plan; rounded up to
     whole GB and capped at what a quiet Mac has (half the RAM minus the reserve; below 64 GB, the RAM minus twice the
     reserve, else a 24 GB Mac could never wait for its 13 GB)."""
     total = psutil.virtual_memory().total
-    gb = full_need(model, megapixels)
-    if plan := low_plan(model, megapixels):
+    gb = full_need(model, megapixels, seconds)
+    if plan := low_plan(model, megapixels, seconds=seconds):
         peak, per = next((p, q) for name, p, q in model.low_plans if name == plan)
         gb = peak + per * max(0.0, megapixels - 1)
     cap = total // 2 - RESERVE if total >= 64 * GB else total - 2 * RESERVE

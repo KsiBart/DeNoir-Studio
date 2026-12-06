@@ -41,7 +41,11 @@ natural light". Peak = the process's physical footprint; time without the model 
 | 15 s | 93.0 GB | 184 s | good: coherent, she keeps walking to the end of the pier |
 | 20 s | 100.6 GB | 272 s | sharp, but she stops and stands for the second half (motion stalls) |
 
-Decision: the longest single clip is **15 s** (`clip_seconds = 15`). Peaks grow ~1.6 GB per second of clip; an image-to-video clip of 15 s peaked at 99.7 GB. `Model.peak_gb` (what the queue waits for) stays at the 5 s figure, 72 GB: raising it would make every short clip wait longer and push 128 GB Macs towards low-memory mode; see the shortcut note in `models.py`. Sheet: [single-clips-10-12-15-20s.jpg](long-video/single-clips-10-12-15-20s.jpg).
+Decision: the longest single clip is **15 s** (`clip_seconds = 15`). Peaks grow ~1.6 GB per second of clip; an image-to-video clip of 15 s peaked at 99.7 GB. The queue waits for memory by the clip actually made: `Model.gb_per_s` = 2.8 GB per second above 5 s on top of
+`peak_gb` (72 GB at 5 s), so a 5 s clip waits for 72 GB as before, 10 s for 86 GB and 15 s (every clip of a long video)
+for 100 GB (`memory.full_need`, `engines.clip_seconds`). Low-memory mode Auto uses the same length: on a 128 GB Mac
+(96 GB for a job) a 10 s clip runs on the full path and a 15 s clip, so a long video, streams. The streamed plan's own
+peak (18 GB) was measured at 5 s only and does not grow with length yet. Sheet: [single-clips-10-12-15-20s.jpg](long-video/single-clips-10-12-15-20s.jpg).
 
 Long videos through the real queue (`jobs.py` → `long_video.py` → `ltx_video.py`):
 

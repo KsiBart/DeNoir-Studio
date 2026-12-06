@@ -75,3 +75,32 @@ def test_an_edit_takes_the_smaller_plan_when_its_extra_memory_does_not_fit(monke
     assert memory.low_plan(qwen) == "q8" and memory.low_plan(qwen, 0, 3) == "stream"
     mac(monkeypatch, 32)
     assert memory.low_plan(qwen, 0, 3) == "q8"
+
+
+def test_a_longer_clip_needs_more_memory(monkeypatch):
+    ltx, qwen = models.BY_ID["ltx-2.5"], models.BY_ID["qwen-image-2.1"]
+    assert memory.full_need(ltx) == memory.full_need(ltx, 0, 5) == 72  # a 5 s clip (the default) waits exactly as before
+    assert memory.full_need(ltx, 0, 10) == 86 and memory.full_need(ltx, 0, 15) == 100  # measured 84.8 and 99.7 GB
+    assert memory.full_need(qwen, 0, 15) == memory.full_need(qwen)  # images have no length
+    mac(monkeypatch, 256)
+    assert real_need(ltx, 0, 15) == 100 * GB and real_need(ltx, 0, 3) == 72 * GB
+    mac(monkeypatch, 128)  # 96 GB for a job: a 10 s clip runs on the full path, a 15 s clip streams
+    assert memory.low_plan(ltx, seconds=10) is None and memory.low_plan(ltx, seconds=15) == "stream"
+    assert real_need(ltx, 0, 15) == 18 * GB  # the plan's own peak (not measured per length)
+
+
+def test_the_queue_waits_for_each_clip_of_a_long_video_by_its_own_length(monkeypatch):
+    from test_api import FakeEngine, long_clip_engine, orig_run, wait
+    from atelier import engines, jobs
+
+    asked = []
+    monkeypatch.setattr(jobs.memory, "need", lambda model, mp=0, seconds=0: asked.append(round(seconds, 2)) or 0)
+    engines._loaded.pop("ltx_video", None)  # not loaded: each first run checks before it loads
+    FakeEngine.run = long_clip_engine([])
+    try:
+        j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 45 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
+    finally:
+        FakeEngine.run = orig_run
+    assert j["state"] == "done" and asked and set(asked) == {15.0}  # 3 clips of 15 s, never 45 s
+    assert engines.clip_seconds(types.SimpleNamespace(kind="video", params={"frames": 121, "fps": 24})) == 5
+    assert engines.clip_seconds(types.SimpleNamespace(kind="image", params={"frames": 121})) == 0

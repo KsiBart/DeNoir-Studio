@@ -28,7 +28,7 @@ from huggingface_hub import try_to_load_from_cache
 from PIL import Image
 
 from .. import config, crashlog
-from . import GRID, MEMORY, PREVIEWS, opaque, output_path, read_ahead, stream, video_prompt
+from . import GRID, MEMORY, PREVIEWS, clip_seconds, opaque, output_path, read_ahead, stream, video_prompt
 from .memory import cap_torch, empty_torch_cache, free_torch_modules, low_plan
 
 # The snapshot folders the pipeline and the upsampler load (others in the repo, like diffusion_decoder, are unused).
@@ -118,7 +118,7 @@ class Engine:
     def run(self, job, model, progress):
         p, d = job.params, model.defaults
         progress(0, "Loading model")
-        low = bool(low_plan(model))
+        low = bool(low_plan(model, seconds=clip_seconds(job)))  # as the queue's memory.need decided
         if low:
             job.params["low_memory"] = True  # the gallery and the time estimate tell these runs apart
         t2v, i2v, upsample = self._pipes(model.repo, progress, low)

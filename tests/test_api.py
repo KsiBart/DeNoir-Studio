@@ -74,7 +74,7 @@ engines.ENGINES["birefnet"] = "fake_engine"
 from atelier.engines import memory  # noqa: E402
 
 real_need = memory.need
-memory.need = lambda model, megapixels=0: 0  # this Mac's real free memory must not hold up the tests; the memory tests set their own
+memory.need = lambda model, megapixels=0, seconds=0: 0  # this Mac's real free memory must not hold up the tests; the memory tests set their own
 
 from atelier.server import app  # noqa: E402
 
@@ -1020,7 +1020,7 @@ def mac(monkeypatch):
     monkeypatch.setattr(memory, "RESERVE", 25 * GB)
     monkeypatch.setattr(config, "other_copies", lambda: [types.SimpleNamespace(pid=1)])
     monkeypatch.setattr(memory, "_footprint", lambda p: 75 * GB)
-    monkeypatch.setattr(memory, "need", lambda model, megapixels=0: 40 * GB)
+    monkeypatch.setattr(memory, "need", lambda model, megapixels=0, seconds=0: 40 * GB)
     import atelier.jobs as jobs_mod
     monkeypatch.setattr(jobs_mod, "MEMORY_POLL", 0.25)
     engines.unload_all()  # the guard checks only before a model loads

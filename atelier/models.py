@@ -35,6 +35,7 @@ class Model:
     license_url: str | None = None
     peak_gb: float = 0  # memory a job takes at its peak, model load included (M5 Ultra, bf16); engines/memory.py waits for it
     gb_per_mp: float = 0  # more memory per output megapixel above the first, on top of peak_gb (memory.need, engines.output_megapixels)
+    gb_per_s: float = 0  # video: more memory per second of clip above the default length, on top of peak_gb (memory.need, engines.clip_seconds)
     # low-memory mode (docs/LOW_MEMORY.md, engines/stream.py): (plan, peak_gb, gb_per_mp) best quality first, measured
     # like peak_gb; memory.low_plan picks the first that fits the Mac. () = no low-memory path
     low_plans: tuple = ()
@@ -96,10 +97,10 @@ CATALOG: list[Model] = [
         drive_gb={"stream": {"best": 470, "fast": 328}},
         ignore=("transformer_full/*", "*distilled-lora*", "prompt_enhancer/*", "README.md", ".gitattributes"),
         defaults={"width": 1280, "height": 704, "frames": 121, "fps": 24},
-        # one clip up to 15 s (2026-12-06, docs/LONG_VIDEO.md: 1280x704 Best peaked 85 / 88 / 93 / 101 GB at 10 / 12 / 15 / 20 s;
-        # 20 s stalls in its second half); longer videos are joined 15 s clips.
-        # shortcut: peak_gb stays the 5 s figure, so a 15 s clip on a tight Mac can still run out of memory; scale it by frames if that shows up
+        # one clip up to 15 s (2026-12-06, docs/LONG_VIDEO.md: 1280x704 Best peaked 85 / 88 / 93 / 101 GB at 10 / 12 / 15 / 20 s,
+        # 99.7 GB for 15 s from a start frame; 20 s stalls in its second half); longer videos are joined 15 s clips
         clip_seconds=15,
+        gb_per_s=2.8,  # 72 GB at 5 s to the 99.7 GB measured at 15 s, rounded up: a 10 s clip waits for 86 GB, 15 s for 100
         license_url="https://huggingface.co/Lightricks/LTX-2.5-Diffusers",
     ),
     Model(
