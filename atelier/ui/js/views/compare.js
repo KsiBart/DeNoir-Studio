@@ -1,10 +1,10 @@
 // Compare (G2): a run's images side by side, whole. 1–9 keep or drop one (keepers turn pink, the rest dim), Z zooms
 // every image to the same spot at 100 % (the pointer moves the spot), ‹ Run 2 of 6 › (← →) pages through the screen's
 // runs of several, "Move the other N to Trash" (red text, Undo in the toast) stays disabled with its reason in words
-// until something is kept. Close (esc) at the top left, as in Quick Look.
+// until something is kept; once one is, the others carry a red "to Trash" tag (board A3). Close (esc) at the top left, as in Quick Look.
 
 import { api, jobsOf, screenOf, state, subscribe } from "../store.js";
-import { button, closeEsc, modelName } from "../kit.js";
+import { button, closeEsc, icon, modelName } from "../kit.js";
 import { h, lightbox, media, toast } from "../ui.js";
 
 const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.1a4.3 4.3 0 0 1 7.5 2.7C19.5 15.4 12 20 12 20z"/></svg>';
@@ -97,7 +97,8 @@ export function openCompare(job) {
           h("button", { type: "button", class: "keep", "aria-pressed": String(on), "aria-label": `Keep image ${i + 1}`, title: `Keep or drop (${i + 1})`, "data-f": `k${i}`,
             html: `${HEART}<span>Keep</span>${i < 9 ? `<kbd aria-hidden="true">${i + 1}</kbd>` : ""}`, onclick: (e) => { e.stopPropagation(); toggle(i); } }),
           h("figcaption", { class: "g-pill" }, `${i + 1}${s != null ? ` · seed ${s}` : ""}`),
-          on && h("span", { class: "keeper" }, "Keeper"));
+          on && h("span", { class: "keeper" }, "Keeper"),
+          !on && keep.size > 0 && h("span", { class: "to-trash" }, icon("trash"), "to Trash")); // what the red button does to it (board A3)
       })),
       h("footer", { class: "card" },
         h("span", { class: "cmp-heart", html: HEART }),
