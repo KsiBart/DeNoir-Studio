@@ -31,7 +31,7 @@
 //   missingModel({screen, model, text, name}) -> <div>   "<Screen> needs <Model>", Install <Model> · <size>, Open Models;
 //       name: a shorter display name ("FaceFusion" for "FaceFusion 3.9")
 //   friendlyError(err | job, {kind}) -> {title, reason, short, action}   never "RuntimeError:"; action {label, href} or null
-//   errorCard(job, {onRetry, onDismiss, extra}) -> <div role="alert" data-job>   a failed job's card that stays: title, reason, a way out
+//   errorCard(job, {onRetry, onDismiss, extra}) -> <div role="alert" data-job>   a failed job's card that stays: "Didn't finish", why, a way out
 //       (extra: more secondary buttons after Try again, e.g. "Use Turbo")
 //   trashResult(job, index) -> Promise<boolean>   output `index` to the Trash, with an Undo toast
 //   kindLabel(kind), modelName(id)          "Face swap", "Qwen-Image 2.1": display names, never ids
@@ -389,17 +389,20 @@ export function friendlyError(err, { kind } = {}) {
   return { title: rule ? `${rule[1]}${model ? ` for ${model}` : ""}` : `${kindLabel(kind)} didn't finish`, reason, short: short || reason, action: rule?.[3] || null };
 }
 
+// R2 "Failures" (r4 #28): the title is always "Didn't finish", the cause and reason its own sentences, Try again first
+// (primary), then the job's own way out, then Open Monitor (or the page that fixes it: Models, Settings)
 export function errorCard(job, { onRetry, onDismiss, extra = [] } = {}) {
   const { title, reason, action: way } = friendlyError(job);
+  const cause = /didn't finish$/.test(title) ? "" : `${title.replace(/[.]$/, "")}.`; // "Not enough memory for Qwen-Image 2.1."
+  const out = way && way.href !== "#monitor" ? way : { label: "Open Monitor", href: "#monitor" };
   return h("div", { class: "err-card", role: "alert", "data-job": job?.id || null }, // data-job: the crash note hides behind its own job's card
     h("span", { style: "display:contents", html: ICONS.alert }),
-    h("div", {}, h("h3", {}, title), reason && h("p", {}, reason)),
+    h("div", {}, h("h3", {}, "Didn't finish"), (cause || reason) && h("p", {}, [cause, reason].filter(Boolean).join(" "))),
     onDismiss && button("quiet", "", { icon: "close", title: "Dismiss", compact: true, onClick: onDismiss }),
     h("div", { class: "err-acts" },
       onRetry && button("primary", "Try again", { compact: true, onClick: onRetry }),
       extra,
-      way && h("a", { class: "bt bt-secondary bt-sm", href: way.href }, way.label),
-      !way && button("secondary", "Show log", { compact: true, onClick: () => api.open("logs").catch((e) => toast(e.message, true)) })));
+      h("a", { class: "bt bt-secondary bt-sm", href: out.href }, out.label)));
 }
 
 export async function trashResult(job, index = 0) {

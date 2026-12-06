@@ -167,6 +167,10 @@ export function restore(form, params, sizes = {}) {
 // overlay: an element kept over the canvas across renders (the prompt helper's compare card, views/enhance.js).
 export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, actions, tile, busy, line, empty, overlay, failure } = {}) {
   look = { empty, busy, ...look };
+  // a run that didn't finish has its own tile and, selected, its card where the result would be (r4 #28); Video brings its own
+  const failedRun = look.failed || ((j) => j.state === "error" && !j.outputs.length && !/^Stopped\b/.test(j.error || "") && !dismissed.has(j.id));
+  const failTile = look.failTile || defaultFailTile;
+  const frameOf = (j) => (!look.failed && failedRun(j) ? failFrame(j) : look.busy?.(j));
   const opened = toOpen && screenOf(toOpen.job.kind) === kind ? toOpen : null;
   const input = toUse?.kind === kind ? toUse.input : null;
   const from = input && screenOf(toUse.from.job.kind) === kind ? toUse.from : null; // Refine / Edit in Image: the picture used stays on the stage
@@ -216,7 +220,7 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
   const render = () => {
     const jobs = jobsOf(kind);
     const picked = state.jobs.get(selected.id); // a run stopped or failed with nothing to show gives the stage back to the last result
-    const sel = picked && (picked.outputs.length || ["running", "queued"].includes(picked.state) || look.failed?.(picked)) ? picked : jobs.find((j) => j.outputs.length);
+    const sel = picked && (picked.outputs.length || ["running", "queued"].includes(picked.state) || failedRun(picked)) ? picked : jobs.find((j) => j.outputs.length);
     const mine = sel && sel.id === selected.id; // `sel &&`: with no done jobs both ids are undefined and === would pass
     const live = mine && hasLive(sel) && (selected.live || selected.i >= sel.outputs.length);
     const at = live ? sel.outputs.length : mine ? Math.min(selected.i, Math.max(0, sel.outputs.length - 1)) : 0;
@@ -262,8 +266,8 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
         shown.els[0].oncontextmenu = (e) => { e.preventDefault(); el.querySelector("[aria-haspopup=menu]").openAt(e.clientX, e.clientY); };
         tools = { key: toolKey, el, job: sel, index: at, more: acts.more };
       }
-    } else if (mine && (["running", "queued"].includes(sel.state) || look.failed?.(sel)) && look.busy?.(sel)) {
-      stage.append(look.busy(sel));
+    } else if (mine && (["running", "queued"].includes(sel.state) || failedRun(sel)) && frameOf(sel)) {
+      stage.append(frameOf(sel));
       busyShown = true;
     } else {
       const [title, text] = EMPTY[kind] || ["", ""];  // a screen with its own empty state (Face Swap) has no entry here
@@ -283,8 +287,8 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
     if (barKids.length !== bar.children.length || barKids.some((x, i) => bar.children[i] !== x)) bar.replaceChildren(...barKids);
     if (barFocus && !bar.contains(document.activeElement)) [...bar.querySelectorAll("button, a")].find((x) => (x.getAttribute("aria-label") || x.textContent) === barFocus)?.focus();
     // a failed run says why in a card that stays until closed (or the next run of this screen)
-    const failed = look.failed ? (busyShown && look.failed(sel) && !dismissed.has(sel.id) ? sel : null) // on its own frame (Video)
-      : jobs[0]?.state === "error" && !/^Stopped\b/.test(jobs[0].error || "") && !dismissed.has(jobs[0].id) ? jobs[0] : null;
+    // only the selected run's: on its own frame, or under a run that made some of its pictures before it failed
+    const failed = mine && sel.state === "error" && !/^Stopped\b/.test(sel.error || "") && !dismissed.has(sel.id) && (busyShown || sel.outputs.length) ? sel : null;
     const close = (j) => () => { dismissed.add(j.id); render(); };
     const retry = (j, model = j.model) => async () => {
       const params = Object.fromEntries(Object.entries(j.params).filter(([k]) => !RETRY_DROP.includes(k)));
@@ -311,7 +315,7 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
           return [h("div", { class: `thumb pending waiting${j.id === sel?.id ? " sel" : ""}`, onclick: pick, role: "option", "aria-selected": String(j.id === sel?.id), "data-id": j.id, "aria-label": `${what} · Waiting #${n}` },
             n > 0 && h("span", { class: "q-pos" }, `Waiting #${n}`), icon(j.kind === "video" ? "video" : j.kind === "faceswap" ? "face" : "image"), h("span", { class: "q-what" }, what))];
         }
-        if (!j.outputs.length && look.failed?.(j)) return [look.failTile(j, { sel: j.id === sel?.id, pick })];
+        if (!j.outputs.length && failedRun(j)) return [failTile(j, { sel: j.id === sel?.id, pick })];
         if (!j.outputs.length)
           return busy ? [h("div", { class: `thumb pending${j.id === sel?.id ? " sel" : ""}`, onclick: pick, role: "option", "aria-selected": String(j.id === sel?.id), "data-id": j.id, "aria-label": tile?.(j).label || `${kindLabel(j.kind)} · ${j.state === "queued" ? "waiting" : "running"}` },
             (hasLive(j) || look.preview?.(j)) && h("img", { src: look.preview?.(j) || previewUrl(j), alt: "", onerror: (e) => e.target.remove() }),
@@ -346,7 +350,7 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
       const j = what.finished;
       if (j.outputs.length && (j.state === "done" || selected.id === j.id))  // land on the image that just finished
         selected = { id: j.id, i: selected.id === j.id ? j.outputs.length - 1 : 0, live: false };
-      else if (look.failed?.(j) && selected.id !== j.id) { // watching another clip: say so, its card is one click away
+      else if (failedRun(j) && selected.id !== j.id) { // watching another run: say so, its card is one click away
         const { line, reason } = didntFinish(j);
         toast(reason ? `${line}. ${reason}` : line, true, { label: "Show", run: () => { selected = { id: j.id, i: 0, live: false }; render(); } });
       }
@@ -367,6 +371,22 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
   root.cleanup = () => { off(); cleanup?.(); clearInterval(tick); document.removeEventListener("keydown", keys); };
   root.render = render; // a screen redraws after a change only it knows of (a run being removed, R2 V1)
   return root;
+}
+// A run that didn't finish (r4 #28, as Video's R2 V1): its tile, and its frame with the card centred on it
+const failPic = (j) => { const p = j.params, f = p.image || p.edit_image || (j.kind === "faceswap" && !isVideo(p.target || "") && p.target); return f ? `/uploads/${encodeURIComponent(f)}` : null; };
+function defaultFailTile(j, { sel, pick }) {
+  const why = didntFinish(j), what = plainPrompt(j.params) || kindLabel(j.kind), src = failPic(j);
+  return h("div", { class: `thumb fail${sel ? " sel" : ""}`, role: "option", "aria-selected": String(sel), "data-id": j.id, onclick: pick,
+    title: `${why.line} · ${what}`, "aria-label": `Didn't finish · ${what}` },
+    src && h("img", { src, alt: "", onerror: (e) => e.target.remove() }),
+    sel && h("span", { class: "check", "aria-label": "Shown" }),
+    h("span", { class: "fail-mark" }, icon("alert"), "Didn't finish"));
+}
+const frames = new Map(); // job id -> its frame, kept across renders (no flicker on every tick)
+function failFrame(j) {
+  if (frames.has(j.id)) return frames.get(j.id);
+  const { width = 4, height = 3 } = j.params, src = failPic(j);
+  return frames.set(j.id, h("figure", { class: "busy-frame failed", "data-notes": "", style: `--ar:${width / height}` }, src && h("img", { src, alt: "", onerror: (e) => e.target.remove() }))).get(j.id);
 }
 const withNote = (card, note) => { if (note) card.children[1].append(note); return card; }; // under the reason
 

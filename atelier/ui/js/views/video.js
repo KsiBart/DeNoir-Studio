@@ -185,14 +185,6 @@ function busyStage(job) {
 // ---- a run that didn't finish (R2 V1): its own tile and frame, until you remove it -------------------------------
 const removing = new Set(); // runs removed with Undo still possible: hidden here, deleted when the Undo toast goes
 const failedRun = (j) => j.kind === "video" && j.state === "error" && !j.outputs.length && !removing.has(j.id) && !/^Stopped\b/.test(j.error || ""); // a stop is not a failure
-function failTile(j, { sel, pick }) {
-  const why = didntFinish(j), prompt = plainPrompt(j.params) || "Video";
-  return h("div", { class: `thumb fail${sel ? " sel" : ""}`, role: "option", "aria-selected": String(sel), "data-id": j.id, onclick: pick,
-    title: `${why.line} · ${prompt}`, "aria-label": `Didn't finish · ${prompt}` },
-    j.params.image && h("img", { src: `/uploads/${encodeURIComponent(j.params.image)}`, alt: "", onerror: (e) => e.target.remove() }),
-    sel && h("span", { class: "check", "aria-label": "Shown" }),
-    h("span", { class: "fail-mark" }, icon("alert"), "Didn't finish"));
-}
 // Out of memory while another model of this app still holds memory: name it, with the Monitor's own Unload
 const engineModel = (name) => {
   const ids = state.models.filter((m) => m.engine === name).map((m) => m.id);
@@ -221,7 +213,7 @@ function runBar(job, { reuse, remove }) {
     h("p", { class: "result-caption", title: job.params.prompt || null }, h("b", {}, first), h("span", { class: "cap-meta" }, rest.join(" · "))),
     h("div", { class: "result-acts" },
       button("secondary", "Reuse settings", { icon: "reuse", title: "Put this run's prompt and settings back on the left", onClick: () => reuse(job) }),
-      job.state === "error" && button("secondary", "Remove", { icon: "trash", title: "Remove this run from the strip (Undo in the message)", onClick: () => remove(job) })));
+      job.state === "error" && button("secondary", "Move to Trash", { icon: "trash", title: "Take this run off the strip (Undo in the message)", onClick: () => remove(job) })));
 }
 
 // ⋯ and toolbar icons of a clip (R2 V4): every menu row has one
@@ -447,7 +439,6 @@ export function videoView() {
     },
     look: {
       failed: failedRun,
-      failTile,
       errorNote: stillLoaded,
       bar: (j) => runBar(j, { reuse, remove: removeRun }),
       slim: (j) => (j.kind === "video" ? slimLine(j) : null), // another screen's job keeps the card
@@ -476,7 +467,7 @@ export function videoView() {
     root.render();
     root.querySelector(".strip .thumb[tabindex='0']")?.focus(); // the button pressed has gone: the keyboard stays in the strip
     const timer = setTimeout(() => { if (removing.delete(job.id)) api.remove(job.id).catch((e) => toast(e.message, true)); }, 8200);
-    toast("Run removed", false, { label: "Undo", run: () => { clearTimeout(timer); removing.delete(job.id); root.render(); } });
+    toast("Moved to the Trash", false, { label: "Undo", run: () => { clearTimeout(timer); removing.delete(job.id); root.render(); } });
   }
   return root;
 }

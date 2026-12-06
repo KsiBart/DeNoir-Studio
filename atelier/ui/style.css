@@ -1432,7 +1432,7 @@ nav a .nav-count:empty { display: none; }
 /* R2 V1: a run that didn't finish keeps its tile and frame (a dark frame, its start image dimmed) with the card on it */
 .busy-frame > .stage-notes { left: 16px; right: 16px; bottom: 16px; width: auto; transform: none; }
 .busy-frame > .stage-notes:has(.err-card) { top: 0; bottom: 0; left: 0; right: 0; display: grid; place-items: center; padding: 16px; }
-.busy-frame > .stage-notes .err-card { width: min(460px, 100%); }
+.busy-frame > .stage-notes .err-card { width: min(460px, 100%); align-self: center; }
 .busy-frame.failed:has(img) { background: #141418; } /* without a start image: the theme's own panel, not a black block in light */
 .busy-frame.failed img { filter: brightness(.38) saturate(.6); }
 .busy-frame.failed::after { content: none; }
