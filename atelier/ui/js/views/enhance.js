@@ -54,13 +54,14 @@ console.assert(JSON.stringify(keptDropped("a red bicycle by a stone wall, slow c
   '{"kept":["red bicycle","stone wall","slow camera"],"dropped":[]}', "keptDropped");
 
 // Video's chips (R2 V3): how the camera moves, how much moves, what you hear. Sent as `hint` (prompt_helper.HINTS);
-// null = as written. Remembered while the app runs.
+// null = as written. Remembered while the app runs; with the helper off Video's composer shows Camera and Motion itself
+// and appends them to the prompt it sends (studio.withChips).
 const CHIPS = [
   ["camera", "Camera", [[null, "As written"], ["still", "Still"], ["slow push-in", "Slow push-in"], ["pan", "Pan"], ["orbit", "Orbit"], ["handheld", "Handheld"]]],
   ["motion", "Motion", [["subtle", "Subtle"], ["natural", "Natural"], ["lively", "Lively"]]],
   ["sound", "Sound", [["ambient", "Ambient"], ["speech", "Speech"], ["music", "Music"], ["silent", "Silent"]]],
 ];
-const hint = { camera: null, motion: null, sound: null };
+export const hint = { camera: null, motion: null, sound: null };
 
 const MAX_PROMPT = 4000; // prompt_helper.MAX_PROMPT
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return url || ""; } };

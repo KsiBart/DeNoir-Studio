@@ -47,7 +47,9 @@ REST
   GET    /api/system                 monitor snapshot (the sampler's, at most 2 s old)
   GET    /api/prompts                example prompts per screen: yours (<settings folder>/prompts.json) first, then
                                      the built-in atelier/prompts.json -> {image: [...], video: [...], styles: [{label, suffix}],
-                                     presets: {image: [...], video: [...]} (yours), user_file, error}
+                                     presets: {image: [...], video: [...]} (yours), video_chips: {camera, motion: [{value,
+                                     label, suffix}]} (Video's chips without the helper: the suffix is appended to the
+                                     prompt sent, the value kept as params.camera / params.motion), user_file, error}
   POST   /api/prompts/presets        {kind, label, prompt, negative_prompt?, params} saves a preset in your prompts file
                                      (same label: replaced); DELETE /api/prompts/presets?kind=&label= removes one
   GET    /api/prompts/helper         Settings test of the prompt helper (prompt_helper.py): {on, address, local, model,
@@ -1038,6 +1040,7 @@ def prompts(request: Request):
     presets = mine.get("presets") if isinstance(mine, dict) and isinstance(mine.get("presets"), dict) else {}
     return {kind: _prompt_entries(mine, kind) + _prompt_entries(builtin, kind) for kind in ("image", "video")} | {
         "styles": [{"label": e["label"], "suffix": e["suffix"]} for e in builtin.get("styles", [])],
+        "video_chips": prompt_helper.chips(),
         "presets": {kind: _prompt_entries(presets, kind) for kind in ("image", "video")},
         "user_file": str(USER_PROMPTS) if _local(request) else None, "error": error}  # the path holds the Mac's user name
 

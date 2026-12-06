@@ -1,9 +1,9 @@
 import { dropZone, h, toast } from "../ui.js";
-import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withPeople } from "./studio.js";
-import { api, jobsOf, state, subscribe, teamOf } from "../store.js";
+import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withChips, withPeople } from "./studio.js";
+import { api, jobsOf, setting, state, subscribe, teamOf } from "../store.js";
 import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, rovingFocus, statusText, stopButton, waitingIndex } from "../kit.js";
 import { openQueue } from "./queue.js";
-import { enhancer } from "./enhance.js";
+import { enhancer, hint as chips } from "./enhance.js";
 
 const SIZES = { "16:9": [1280, 704], "9:16": [704, 1280], "1:1": [960, 960], "3:2": [768, 512] };
 const LENGTHS = [3, 5, 8, 10]; // seconds; [URGENT] fixed steps instead of the 2-10 s slider (ux2 board 2, v1)
@@ -222,7 +222,8 @@ export function videoView() {
   let clipsShown = hasClips();
   const reuse = (job) => {
     form.from = null;
-    restore(form, { ...job.params, avatars: teamOf(job.params), model: job.model, seconds: Math.round((job.params.frames - 1) / job.params.fps) }, SIZES);
+    restore(form, { ...job.params, prompt: plainPrompt(job.params), avatars: teamOf(job.params), model: job.model, seconds: Math.round((job.params.frames - 1) / job.params.fps) }, SIZES);
+    if (!setting("prompt_helper")) Object.assign(chips, { camera: job.params.camera ?? null, motion: job.params.motion ?? null }); // its chips come back too
     if (form.ratio !== "Original") form.aspect = null; // another image: measure it, so Original can be offered
     const img = form.image;
     if (img && !form.aspect) aspectOf(img).then((a) => { if (form.image === img) { form.aspect = a; build(); } }, () => {});
@@ -277,6 +278,20 @@ export function videoView() {
         examples));
   };
 
+  // Camera and Motion without the helper (with it they sit on the Enhance card): one of each, a second click clears it;
+  // Generate appends the words to the prompt it sends, the box keeps yours (as Image's Style chips)
+  let chipFocus = null; // the chip just clicked: focused again once the rows, filled after the rebuild, are back
+  const chipRows = () => {
+    const box = h("div", { class: "prompt-chips" });
+    api.prompts().then((all) => { box.replaceChildren(...[["camera", "Camera"], ["motion", "Motion"]].filter(([k]) => all.video_chips?.[k]?.length).map(([k, name]) =>
+      h("div", { class: "chip-row", role: "group", "aria-label": name }, h("span", { class: "chip-row-label", "aria-hidden": "true" }, name),
+        all.video_chips[k].map((c) => h("button", { type: "button", class: `chip sm${chips[k] === c.value ? " on" : ""}`, "aria-pressed": String(chips[k] === c.value), "data-k": `${k}:${c.value}`,
+          title: `Adds “${c.suffix.slice(2)}”`, onclick: () => { chips[k] = chips[k] === c.value ? null : c.value; chipFocus = `${k}:${c.value}`; build(); } }, c.label)))));
+      if (chipFocus) box.querySelector(`[data-k="${CSS.escape(chipFocus)}"]`)?.focus();
+      chipFocus = null;
+    }, () => {});
+    return box;
+  };
   const enh = enhancer("video", { get: () => form.prompt, model: () => form.model, hidden: () => !installedVideo().length,
     set: (text) => { form.prompt = text; build(); controls.querySelector("textarea")?.focus(); } });
   const build = () => {
@@ -314,7 +329,7 @@ export function videoView() {
       model && (missingTop ??= missingModel({ screen: "Video", model, text: "Your clips stay here. Install the model again to make new ones." })),
       h("div", { class: "vform", inert: !ready, "aria-disabled": String(!ready) },
         ready && modelPicker("video", Object.assign(form, { onModel: build })),
-        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), promptChips("video", form, SIZES, build, { style: false })),
+        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), !setting("prompt_helper") && chipRows(), promptChips("video", form, SIZES, build, { style: false })),
         h("div", { class: "field" }, h("label", {}, "Start image", h("span", { class: "opt" }, "optional")), startImage(pickImage)),
         people,
         h("div", { class: "field clip" }, h("label", {}, "Clip"),
@@ -337,17 +352,19 @@ export function videoView() {
   };
   go.onclick = () => {
     if (go.disabled) return;
-    const { prompt, negative_prompt, width, height, seconds, fps, seed, image, fast } = form;
+    const { negative_prompt, width, height, seconds, fps, seed, image, fast } = form;
+    const camera = setting("prompt_helper") ? null : chips.camera, motion = setting("prompt_helper") ? null : chips.motion; // the helper's own chips go into its rewrite
+    const prompt = withChips(form.prompt, { camera, motion });
     const avatars = form.avatars?.length ? form.avatars : null;
     const shape = image && form.ratio === "Original" ? "original" : null; // the server sizes it from the image
-    generate("video", form, { prompt, negative_prompt, width, height, shape, fps, frames: seconds * fps + 1, seed: seed === "" ? null : Number(seed), image, fast, avatars, face_lock: avatars ? form.face_lock : null, ...(avatars?.length === 1 && { vary_expression: form.vary_expression !== false, vary_hair: !!form.vary_hair }) }, go);
+    generate("video", form, { prompt, negative_prompt, width, height, shape, fps, frames: seconds * fps + 1, seed: seed === "" ? null : Number(seed), image, fast, camera, motion, avatars, face_lock: avatars ? form.face_lock : null, ...(avatars?.length === 1 && { vary_expression: form.vary_expression !== false, vary_hair: !!form.vary_hair }) }, go);
   };
   build();
   // a model installed (or removed) here or in Models, avatars loaded after the screen opened; the queue moves the foot
-  let had = installedVideo().length;
+  let had = installedVideo().length, helperOn = !!setting("prompt_helper");
   const off = subscribe((w) => {
     if (w === "models" && installedVideo().length !== had) { had = installedVideo().length; build(); }
-    else if (w === "avatars") build();
+    else if (w === "avatars" || (w === "settings" && helperOn !== !!setting("prompt_helper"))) { helperOn = !!setting("prompt_helper"); build(); } // the chips move to or from the Enhance card
     else if (w === "jobs" || w?.finished) { showFoot(); if (!had && hasClips() !== clipsShown) build(); }
   });
   // Continue clip (R2 V4): a frame of the clip becomes the start image at the clip's shape; its prompt comes back,

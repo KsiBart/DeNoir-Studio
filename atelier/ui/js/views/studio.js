@@ -527,11 +527,20 @@ function progressCard(job, others = 0, position = 1) {
 // to the prompt sent, one at a time; the prompt box keeps your own text. A Try chip fills in an example's prompt and
 // settings (atelier/prompts.json, then yours).
 let styles = []; // [{label, suffix}], once loaded
+let videoChips = {}; // Video's Camera and Motion without the helper: {camera: [{value, label, suffix}], motion: [...]}
 let allExamples = false; // "More…" open, across rebuilds
-api.prompts().then((all) => (styles = all.styles || []), () => {});
+api.prompts().then((all) => { styles = all.styles || []; videoChips = all.video_chips || {}; }, () => {});
 export const withStyle = (prompt, style) => prompt + (styles.find((s) => s.label === style)?.suffix || "");
-// A job's prompt without its style suffix (what you typed)
-export const plainPrompt = (p) => { const sfx = styles.find((s) => s.label === p.style)?.suffix; return sfx && p.prompt?.endsWith(sfx) ? p.prompt.slice(0, -sfx.length) : p.prompt || ""; };
+export const chipSuffix = (key, value) => videoChips[key]?.find((c) => c.value === value)?.suffix || "";
+// Video: the chosen camera, then motion, appended to the prompt sent (as a style on Image)
+export const withChips = (prompt, { camera, motion }) => prompt + chipSuffix("camera", camera) + chipSuffix("motion", motion);
+// A job's prompt without its style or Camera / Motion suffixes (what you typed)
+export const plainPrompt = (p) => {
+  let text = p.prompt || "";
+  for (const sfx of [styles.find((s) => s.label === p.style)?.suffix, chipSuffix("motion", p.motion), chipSuffix("camera", p.camera)])
+    if (sfx && text.endsWith(sfx)) text = text.slice(0, -sfx.length);
+  return text;
+};
 
 export function promptChips(kind, form, sizes, rebuild, { style = true, tries = true } = {}) {
   const box = h("div", { class: "prompt-chips" });
