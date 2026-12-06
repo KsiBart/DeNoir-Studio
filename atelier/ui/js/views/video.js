@@ -136,11 +136,13 @@ function slimLine(job) {
   const n = job.state === "queued" ? waitingIndex(job) : 0, load = job.state === "running" && phaseOf(job) === "load";
   const text = plainPrompt(job.params), short = text.length > 34 ? `${text.slice(0, 32).trimEnd()}…` : text;
   const left = leftOf(job);
-  const head = n ? `Next video · Waiting #${n}` : load ? `Loading ${modelName(job.model)}` : "Making a video";
-  const tail = n ? startsAfter(job) : load ? "" : [`${Math.round((job.progress || 0) * 100)}%`, left != null && `${about(left)} left`].filter(Boolean).join(" · ");
+  const sep = "\u00a0· "; // a no-break space before the dot: when the line wraps, the "·" stays at the end of the line above
+  const head = n ? `Next video${sep}Waiting #${n}` : load ? `Loading ${modelName(job.model)}` : "Making a video";
+  const tail = n ? startsAfter(job) : load ? "" : [`${Math.round((job.progress || 0) * 100)}%`, left != null && `${about(left)} left`].filter(Boolean).join(sep);
   return h("div", { class: "vline", role: "status" },
     h("span", { class: "vline-n", "aria-hidden": "true" }, n ? `#${n}` : icon("video")),
-    h("p", {}, h("b", {}, head), short && h("span", { class: "vline-q" }, ` · “${short}”`), tail && h("span", { class: "vline-t" }, ` · ${tail}`)),
+    // the tail's "·" is an item of its own: a tail that wraps to a second line leaves it behind
+    h("p", {}, h("b", {}, head), short && h("span", { class: "vline-q" }, `${sep}“${short}”`), tail && h("span", { class: "vline-s" }, sep), tail && h("span", { class: "vline-t" }, tail)),
     h("button", { class: "link-btn", "data-act": "queue", title: "Open the queue: reorder or stop jobs", onclick: () => openQueue() }, "Queue ›"),
     stopButton(job, { title: n ? "Take this video out of the queue" : "Stop this video", attrs: { "data-act": "stop" } }));
 }
