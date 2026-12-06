@@ -96,7 +96,10 @@ CATALOG: list[Model] = [
         drive_gb={"stream": {"best": 470, "fast": 328}},
         ignore=("transformer_full/*", "*distilled-lora*", "prompt_enhancer/*", "README.md", ".gitattributes"),
         defaults={"width": 1280, "height": 704, "frames": 121, "fps": 24},
-        clip_seconds=10,
+        # one clip up to 15 s (2026-12-06, docs/LONG_VIDEO.md: 1280x704 Best peaked 85 / 88 / 93 / 101 GB at 10 / 12 / 15 / 20 s;
+        # 20 s stalls in its second half); longer videos are joined 15 s clips.
+        # shortcut: peak_gb stays the 5 s figure, so a 15 s clip on a tight Mac can still run out of memory; scale it by frames if that shows up
+        clip_seconds=15,
         license_url="https://huggingface.co/Lightricks/LTX-2.5-Diffusers",
     ),
     Model(

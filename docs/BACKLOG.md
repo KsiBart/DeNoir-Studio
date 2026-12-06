@@ -23,6 +23,14 @@ ideas); a design idea that gets picked moves here.
 **Suggested order:** 3 Upscale (one model, one button, big visible win) → 1 Remove background (small model) →
 4 Edit (unlocks 2 Extend with the same model) → 2 Extend.
 
+## Video
+
+| # | Request | Status | How (proposed) | Needs |
+|---|---|---|---|---|
+| 13 | **Long video, 60–90 s** ("videos of 60–90 s", owner 2026-12-06) | **Done** (branch video-long) | One job of joined clips (`long_video.py`): 20 s, 30 s, 45 s, 1 min, 1.5 min on Video's new *Long* row; clips of up to 15 s, each from the previous clip's last frame (lossless PNG from the engine), same prompt, seed and shape; the join drops the repeated frame and crossfades the sound over it. *clip n of m* in progress, Stop or a failed clip keeps the finished part (`params.long_note`), memory per clip. Measurements and contact sheets: [LONG_VIDEO.md](LONG_VIDEO.md). API: `frames` up to 90 s, `clip_seconds`, `segments`, `long_note` ([API.md](API.md)) | nothing new. Later: keep the scene from drifting over many clips (see LONG_VIDEO.md) |
+| 12 | **Longer single clips** (12, 15, 20 s in one piece) | **Done** (GPU test 2026-12-06) | 15 s is the new longest single clip (Length row gains 15 s); 20 s stalls in its second half and peaks at 101 GB. [LONG_VIDEO.md](LONG_VIDEO.md) | nothing new |
+| 11 | **No prompt needed with a start image**; **finished videos never autoplay or loop** (owner 2026-12-06) | **Done** (branch video-long) | Empty prompt + start image: "The scene comes to life with natural, subtle motion; the camera holds steady." (`engines.video_prompt`; Camera / Motion chips alone form the prompt). Videos wait on their first frame until Play, and stop at the end; picked video inputs show a still frame | nothing new |
+
 ## Open (from earlier work)
 
 - **Low-memory mode** (24 GB Macs, owner's study request 2026-12-06): **Done** on branch low-memory, simulated on the M5 Ultra ([LOW_MEMORY.md](LOW_MEMORY.md)). Needs one run of each model on a real 24 GB Mac to replace the first time estimates and confirm the 18 GB video peak.

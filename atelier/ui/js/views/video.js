@@ -342,8 +342,8 @@ export function videoView() {
       if (form.image === n) build();
     };
     const shapes = [form.image && form.aspect && "Original", ...Object.keys(SIZES)].filter(Boolean);
-    const long = LONG.filter((x) => x > clipMax());
-    const lengths = LENGTHS.includes(form.seconds) || long.includes(form.seconds) ? LENGTHS : [...LENGTHS, form.seconds].sort((a, b) => a - b); // a reused 7 s clip keeps its length
+    const long = LONG.filter((x) => x > clipMax()), short = [...LENGTHS, ...(clipMax() >= 15 ? [15] : [])]; // 15 s: one clip since 2026-12-06
+    const lengths = short.includes(form.seconds) || long.includes(form.seconds) ? short : [...short, form.seconds].sort((a, b) => a - b); // a reused 7 s clip keeps its length
     const people = avatarPicker(form, build);
     const hint = people.querySelector?.(".av-lbl small"); // v14: this screen makes clips, not pictures
     if (hint) hint.textContent = hint.textContent.replace("every picture", "every clip");

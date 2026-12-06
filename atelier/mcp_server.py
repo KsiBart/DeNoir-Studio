@@ -132,8 +132,8 @@ async def generate_video(
     avatars: list[str] | None = None,
 ) -> dict:
     """Generate a 2-90 s video with sound (MP4) from a prompt, optionally starting from a local image. Longer than
-    10 s: clips of up to 10 s made one after another, each starting from the last frame, joined into one MP4
-    (a 60 s video takes several times as long as a 10 s clip).
+    15 s: clips of up to 15 s made one after another, each starting from the last frame, joined into one MP4
+    (a 60 s video takes about four times as long as a 15 s clip).
 
     prompt: required without image_path. With image_path it may be empty: the photo comes to life with natural,
     subtle motion and a steady camera.

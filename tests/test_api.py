@@ -1842,7 +1842,7 @@ def test_a_long_video_is_one_job_of_joined_clips():
     calls = []
     FakeEngine.run = long_clip_engine(calls)
     try:
-        job = client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "waves", "frames": 25 * 24 + 1, "fps": 24, "width": 64, "height": 64}}).json()
+        job = client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "waves", "frames": 40 * 24 + 1, "fps": 24, "width": 64, "height": 64}}).json()
         stages = set()
         while (j := next(x for x in client.get("/api/jobs").json() if x["id"] == job["id"]))["state"] in ("queued", "running"):
             stages.add(j["stage"].split(" · ")[0])
@@ -1856,19 +1856,19 @@ def test_a_long_video_is_one_job_of_joined_clips():
     assert "image" not in calls[0] and calls[1]["image"] != calls[2]["image"]  # each clip starts from the last frame before it
     assert (config.UPLOADS / calls[2]["image"]).exists() and all(c["prompt"] == "waves" for c in calls)
     frames, seconds = video_length(config.OUTPUTS / j["outputs"][0])
-    assert frames == sum(c["frames"] for c in calls) - 2 and abs(seconds - 25) < 0.5
+    assert frames == sum(c["frames"] for c in calls) - 2 and abs(seconds - 40) < 0.5
     assert not list((config.OUTPUTS / Path(j["outputs"][0]).parent).glob(".*.part*"))  # the clips are gone, the video stays
-    assert j["params"]["frames"] == 25 * 24 + 1 and "long_note" not in j["params"]
+    assert j["params"]["frames"] == 40 * 24 + 1 and "long_note" not in j["params"]
 
 
 def test_a_failed_clip_keeps_the_ones_before_it():
     calls = []
     FakeEngine.run = long_clip_engine(calls, fail_at=3)
     try:
-        j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 30 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
+        j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 45 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
         assert j["state"] == "done" and len(j["outputs"]) == 1
-        assert j["params"]["long_note"].startswith("Clip 3 of 3 failed (The decoder broke.)") and "first 20 s" in j["params"]["long_note"]
-        assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 241 + 240
+        assert j["params"]["long_note"].startswith("Clip 3 of 3 failed (The decoder broke.)") and "first 30 s" in j["params"]["long_note"]
+        assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 361 + 360
         calls.clear()
         FakeEngine.run = long_clip_engine(calls, fail_at=1)
         j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 30 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
@@ -1889,11 +1889,11 @@ def test_stop_keeps_the_finished_clips():
         j = wait(job["id"])
     finally:
         FakeEngine.run = orig_run
-    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped during clip 2 of 3: kept the first 10 s"
-    assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 241
+    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped during clip 2 of 2: kept the first 15 s"
+    assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 361
 
 
 def test_video_length_is_checked():
     for frames, fps in ((90 * 24 + 2, 24), (8, 24), (121.5, 24), (121, 4), ("121", 24)):
         assert client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": frames, "fps": fps}}).status_code == 400
-    assert client.get("/api/models").json()[[m["id"] for m in client.get("/api/models").json()].index("ltx-2.5")]["clip_seconds"] == 10
+    assert client.get("/api/models").json()[[m["id"] for m in client.get("/api/models").json()].index("ltx-2.5")]["clip_seconds"] == 15
