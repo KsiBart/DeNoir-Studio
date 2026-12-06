@@ -410,12 +410,10 @@ export function videoView() {
     } catch (e) { toast(e.message, true); }
   };
   const clipActions = (job, index, a) => ({
-    buttons: [{ label: "Continue clip", icon: NEXT, title: "Start the next clip from this one's last frame; its prompt comes back for you to change", run: () => continueFrom(job, index, "last") }, a.reuse,
-      a.swap && button("secondary", a.swap.label, { icon: a.swap.icon, title: a.swap.title, onClick: a.swap.run, cls: "bt-squeeze" })], // icon only on a narrow canvas
-    more: () => [
+    buttons: [{ label: "Continue clip", icon: NEXT, title: "Start the next clip from this one's last frame; its prompt comes back for you to change", run: () => continueFrom(job, index, "last") }, a.reuse],
+    more: () => [a.large, "-", // the same order as Image and the Gallery (R4 #8); Use in Face Swap lives here, Continue clip only on the bar
       { label: "Use this frame as start image", icon: FRAME, kbd: clock(playhead()), title: "The frame at the playhead becomes the start image", run: () => continueFrom(job, index, playhead()) },
-      { label: "Continue from the last frame", icon: NEXT, run: () => continueFrom(job, index, "last") },
-      "-", { label: "Show in Gallery", icon: TILES, href: "#gallery" }, a.copy, a.finder],
+      a.swap, "-", a.fav, { label: "Show in Gallery", icon: TILES, href: "#gallery" }, a.finder, a.copy],
   });
   const root = studio("video", controls, {
     onReuse: reuse,

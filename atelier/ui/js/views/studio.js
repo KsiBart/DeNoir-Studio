@@ -60,15 +60,19 @@ const removeBg = (job, index) => async (e) => {  // like upscale: a new transpar
 // the rarer ones in ⋯, Move to Trash last.
 // Every action on output `index`, by name; onGo runs before a hand-off to another screen (the lightbox closes).
 function actionsFor(screen, job, index, onReuse, onGo) {
+  const on = () => !!(state.jobs.get(job.id) || job).params.favourite;
   return {
     up2: { label: "Upscale ×2", icon: "upscale", title: "Upscale to twice the size, adding detail", run: upscale(job, index, 2) },
     up4: { label: "Upscale ×4", icon: "upscale", title: "Upscale to four times the size (long side at most 4096 px)", run: upscale(job, index, 4) },
     bg: { label: "Remove background", icon: "cutout", title: "Keep the subject, make the background transparent (a new PNG)", run: removeBg(job, index) },
     animate: { label: "Animate in Video", icon: "animate", title: "Start a video from this image", run: handoff("video", job, index, onGo) },
-    edit: { label: "Edit in Image", icon: "edit", title: "Change one thing by instruction (\"at night\", \"add a hat\"): the rest of the picture stays as it is", run: handoff("edit", job, index, onGo) },
+    edit: { label: "Edit in Image…", icon: "edit", title: "Change one thing by instruction (\"at night\", \"add a hat\"): the rest of the picture stays as it is", run: handoff("edit", job, index, onGo) },
     refine: { label: "Refine in Image", icon: "refine", title: "Image to image: redraw the whole picture from its prompt, loosely keeping its layout and colours", run: handoff("image", job, index, onGo) },
     swap: state.features?.face_swap !== false && { label: screen === "faceswap" ? "Use as the next target" : "Use in Face Swap", icon: "swap", title: "Use as the face swap target", run: handoff("faceswap", job, index, onGo) },
     reuse: onReuse && { label: "Reuse settings", icon: "reuse", title: "Put this result's prompt and settings back on the left", run: () => onReuse(job) },
+    // one action model per result (R4 #8): Open large · Space, hand-offs, then Favourite, Download, Show in Finder, Move to Trash
+    fav: { get label() { return on() ? "Remove from Favourites" : "Add to Favourites"; }, icon: "heart", kbd: "⌘L", run: () => api.favourite(job.id, !on()).catch((e) => toast(e.message, true)) }, // read when the menu opens
+    large: { label: "Open large", icon: "fullscreen", kbd: "Space", title: "The result large, with its details (Space on the picture or its tile)", run: () => lightbox(job, { onReuse, index }) },
     finder: { label: "Show in Finder", icon: "finder", run: () => api.reveal(job.id).catch((e) => toast(e.message, true)) },
     copy: job.params.prompt && { label: "Copy prompt", icon: "copy", run: () => navigator.clipboard.writeText(plainPrompt(job.params)).then(() => toast("Prompt copied"), (e) => toast(e.message, true)) },
   };
@@ -79,7 +83,7 @@ function resultActions(screen, job, index, onReuse, actions) {
   const video = isVideo(job.outputs[index] || "");
   const a = { ...actionsFor(screen, job, index, onReuse), extend: () => extendButton(job, index) };
   if (actions) return actions(job, index, a);
-  if (video) return screen === "faceswap" ? { buttons: [a.swap], more: [a.finder, a.reuse] } : { buttons: [a.reuse, a.swap], more: [a.finder, a.copy] };
+  if (video) return screen === "faceswap" ? { buttons: [a.swap], more: () => [a.large, "-", a.fav, a.finder, a.reuse] } : { buttons: [a.reuse], more: () => [a.large, "-", a.swap, "-", a.fav, a.finder, a.copy] };
   const [extend, pop] = extendButton(job, index);
   // Image (board 1-result-toolbar): change this picture | make something new, ⋯ with shortcuts, Download last
   const up = button("secondary", "Upscale", { icon: "upscale", title: "Upscale ×2 or ×4", attrs: { "aria-haspopup": "menu", "aria-expanded": "false" } });
@@ -88,12 +92,13 @@ function resultActions(screen, job, index, onReuse, actions) {
   let upMenu = null;
   up.onclick = (e) => { e.stopPropagation(); if (up.getAttribute("aria-expanded") === "true") upMenu?.close(true); else upMenu = openMenu(up, [a.up2, a.up4]); };
   const p = job.params, seed = typeof p.seed === "number" && !p.extend ? p.seed + nth(job.outputs[index] || "") : null;
-  // on a narrow canvas (1280 px windows) these two show their icon only; the label stays their accessible name
-  const squeeze = (x) => button("secondary", x.label, { icon: x.icon, title: x.title || x.label, onClick: x.run, cls: "bt-squeeze" });
-  return { buttons: [up, squeeze(a.bg), extend, h("span", { class: "bar-sep", "aria-hidden": "true" }), { ...a.edit, label: "Edit…" }, squeeze(a.animate)],
+  // every button keeps its label (R4 #32); on a narrow canvas (1280 px windows) Remove background moves into ⋯
+  const bg = button("secondary", a.bg.label, { icon: a.bg.icon, title: a.bg.title, onClick: a.bg.run, cls: "bt-low" });
+  const derived = job.kind !== "image" || !!p.extend; // an upscale, cut-out or extend: no settings of its own to reuse (R4 #84)
+  return { buttons: [up, bg, extend, h("span", { class: "bar-sep", "aria-hidden": "true" }), a.edit, a.animate],
     after: [pop],
-    more: [{ label: "Open large", icon: "fullscreen", kbd: "Space", title: "The picture large, with its details (Space on the picture or its tile)", run: () => lightbox(job, { onReuse, index }) }, "-",
-      { ...a.refine, kbd: "⌘R" }, a.swap, "-", a.copy && { ...a.copy, kbd: "⇧⌘C" }, { ...a.finder, kbd: "⌥⌘R" }, a.reuse && { ...a.reuse, kbd: "⌘↑" }],
+    more: () => [a.large, "-", { ...a.refine, kbd: "⌘R" }, a.swap, !bg.offsetParent && a.bg, "-",
+      a.fav, { ...a.finder, kbd: "⌥⌘R" }, a.copy && { ...a.copy, kbd: "⇧⌘C" }, !derived && a.reuse && { ...a.reuse, kbd: "⌘↑" }],
     caption: [plainPrompt(p), modelName(job.model), p.width && p.height && `${p.width}×${p.height}`, seed != null && `seed ${seed}`, duration(job)].filter(Boolean) };
 }
 // The lightbox's two groups (board 1-lightbox-details): the same words and icons as the result toolbar
@@ -102,7 +107,7 @@ export function lightboxActions(job, index = 0, onGo) {
   const b = (x) => x && button("secondary", x.label, { icon: x.icon, title: x.title, onClick: x.run });
   if (isVideo(job.outputs[index] || "")) return { change: [], make: [b(a.swap)].filter(Boolean) };
   const [extend] = extendButton(job, index);
-  return { change: [b(a.up2), b(a.up4), b(a.bg), extend], make: [b({ ...a.edit, label: "Edit…" }), b(a.animate), job.kind !== "faceswap" && b({ ...a.refine, label: "Refine" }), b(a.swap)].filter(Boolean) };
+  return { change: [b(a.up2), b(a.up4), b(a.bg), extend], make: [b(a.edit), b(a.animate), job.kind !== "faceswap" && b(a.refine), b(a.swap)].filter(Boolean) };
 }
 // output n of a run is saved as <job id>-n.png (engines.output_path): its seed is the run's seed + n
 export const nth = (path) => Number(/-(\d+)\.\w+$/.exec(path)?.[1] || 0);

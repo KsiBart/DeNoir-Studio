@@ -1745,3 +1745,10 @@ dialog.av-view[open] { display: grid; grid-template-columns: minmax(0, 460px) mi
 .enh-kept { margin: 10px 0 0; font-size: 12.5px; line-height: 18px; }
 .enh-kept .ok { color: var(--ok); }
 .enh-kept .warn { color: var(--warn); }
+
+/* ── Round 4 (Mac): one action model, labels kept at 1280, the progress row, the strip, Enhance in the composer … ── */
+.lightbox .lb-files { grid-template-columns: 1fr 1fr; }
+.lightbox .lb-files .lb-fav { position: static; grid-column: 1 / -1; }
+.lightbox .media .player { max-width: 100%; max-height: 100cqh; }
+.lightbox .media .player video { max-height: 100cqh; }
+@container (max-width: 700px) { .studio-image .bt-low { display: none; } } /* 1280 px: Remove background moves into ⋯, every other button keeps its label */

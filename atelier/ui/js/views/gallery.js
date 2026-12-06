@@ -91,15 +91,18 @@ const handoff = (kind, j, index = 0) => useIn(kind, j, index).catch(oops);
 // per action"; "Reuse settings" is only said on the screen that made it)
 export const openLabel = (j) => `Open in ${SCREENS[screenOf(j.kind)] || kindLabel(j.kind)}`;
 
-// The ⋯ menu of a tile (and its right-click menu): open first, Move to Trash last, red, with Undo
+// The ⋯ menu of a tile (and its right-click menu), the one action model of every result (R4 #8): Open large first, then
+// Open in and the hand-offs, then Favourite, Download, Show in Finder, and Move to Trash last, red, with Undo
 function tileMenu(j, { look } = {}) {
-  const n = j.outputs.length, video = videoRun(j);
+  const n = j.outputs.length, video = videoRun(j), swap = state.features?.face_swap !== false && screenOf(j.kind) !== "faceswap";
   return () => [
-    { label: openLabel(j), kbd: "↩", icon: I.open, title: "Open it on its screen with its prompt and settings", run: () => openInStudio(j, 0) },
-    look && { label: "Quick Look", kbd: "Space", icon: I.zoom, run: look },
+    look && { label: "Open large", kbd: "Space", icon: I.zoom, run: look },
     "-",
-    !video ? { label: "Animate in Video", icon: I.video, run: () => handoff("video", j) }
-      : state.features?.face_swap !== false && screenOf(j.kind) !== "faceswap" && { label: "Use in Face Swap", icon: I.swap, run: () => handoff("faceswap", j) },
+    { label: openLabel(j), kbd: "↩", icon: I.open, title: "Open it on its screen with its prompt and settings", run: () => openInStudio(j, 0) },
+    !video && { label: "Edit in Image…", icon: "edit", run: () => handoff("edit", j) },
+    !video && j.kind !== "faceswap" && { label: "Refine in Image", icon: "refine", run: () => handoff("image", j) },
+    !video && { label: "Animate in Video", icon: "animate", run: () => handoff("video", j) },
+    swap && { label: "Use in Face Swap", icon: I.swap, run: () => handoff("faceswap", j) },
     n > 1 && !video && { label: `Compare the ${n} images`, kbd: "⌘K", icon: I.compare, run: () => openCompare(j) },
     "-",
     { label: j.params.favourite ? "Remove from Favourites" : "Add to Favourites", kbd: "⌘L", icon: I.heart, run: () => favourite(j) },
@@ -268,7 +271,7 @@ export function galleryView() {
     const length = p.duration ?? p.seconds, team = teamOf(p);
     const { change, make } = lightboxActions(j, i);
     const openBtn = button("primary", openLabel(j), { icon: I.open, cls: "g-open", onClick: () => openInStudio(j, i) });
-    openBtn.append(h("small", {}, "· prompt and settings"));
+    openBtn.append(h("small", {}, j.kind === "faceswap" ? "· faces and settings" : "· prompt and settings")); // a swap has no prompt
     const seed = typeof p.seed === "number" ? (p.extend ? p.seed : p.seed + nth(out)) : null; // file n of a run: the run's seed + n
     const files = h("dd", {}, `${n} ${(out.split(".").pop() || "").toUpperCase()}`);
     fileSizes(j).then((bytes) => { if (bytes) files.textContent = `${n} ${(out.split(".").pop() || "").toUpperCase()} · ${size(bytes)}`; });
@@ -277,7 +280,7 @@ export function galleryView() {
       h("span", { style: "display:contents", html: ic }), h("span", {}, label), kbd && h("kbd", { class: "g-k" }, kbd));
     pane.replaceChildren(...[head, // native replaceChildren writes undefined/false as text: only nodes go in
       h("div", { class: "g-pv-wrap" },
-        h("button", { type: "button", class: `g-pv${j.kind === "remove_background" ? " cutout" : ""}`, title: "Quick Look (Space)", "aria-label": "Quick Look", onclick: () => look(j, i) },
+        h("button", { type: "button", class: `g-pv${j.kind === "remove_background" ? " cutout" : ""}`, title: "Open large (Space)", "aria-label": "Open large", onclick: () => look(j, i) },
           video ? h("img", { src: `/api/jobs/${j.id}/poster?index=${i}`, alt: "" }) : media(out),
           n > 1 && pillEl("g-of", null, `${i + 1} of ${n}`)),
         n > 1 && h("div", { class: "g-dots" }, j.outputs.map((_, k) => h("button", { type: "button", "aria-label": `${video ? "Video" : "Image"} ${k + 1} of ${n}`, "aria-current": k === i ? "true" : null,
@@ -298,6 +301,7 @@ export function galleryView() {
       make.length > 0 && h("section", { class: "g-group" }, h("h3", { class: "g-ptitle" }, "Make something new"), h("div", { class: "g-grid2" }, make)),
       h("div", { class: "g-rows" },
         n > 1 && !video && link(`Compare the ${n} images`, I.compare, () => openCompare(j), "⌘K"),
+        link(p.favourite ? "Remove from Favourites" : "Add to Favourites", I.heart, () => favourite(j), "⌘L"),
         link("Download", I.download, () => download(j), "⌘S"),
         link("Show in Finder", I.finder, () => reveal(j)),
         link(n > 1 ? `Move ${noun(j)} to Trash` : "Move to Trash", I.trash, () => trashRun(j), "⌘⌫", true))].filter(Boolean));

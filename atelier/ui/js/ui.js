@@ -1,7 +1,7 @@
 // Small DOM helpers shared by all views. No framework: `h(tag, props, ...children)` builds elements.
 
 import { api, jobsOf, likeness as scoresOf, state, teamOf } from "./store.js";
-import { button, closeEsc, emptyState, faceLockNote, fmt, jobTime, kindLabel, likeness, modelName, rovingFocus, trashResult } from "./kit.js";
+import { button, closeEsc, emptyState, faceLockNote, fmt, jobTime, kindLabel, likeness, modelName, player, rovingFocus, trashResult } from "./kit.js";
 import { lightboxActions, nth, plainPrompt } from "./views/studio.js";
 
 export function h(tag, props = {}, ...children) {
@@ -234,7 +234,7 @@ const HEART_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" 
 // From the Gallery (Quick Look, board G3): `open` {label(job), run(job, index)} is the main button instead of Reuse
 // settings ("Open in Image"); `walk` {list() -> jobs as shown, label(job) -> "Today", onMove(job), focus(job) -> element to
 // focus on close} makes ← → step through the Gallery's results and ↑ ↓ through a run's files, with a filmstrip of the
-// neighbours; `favourite` adds the Favourite toggle (⌘L).
+// neighbours. Favourite (⌘L) sits with Download and Show in Finder everywhere (R4 #8); `favourite` is kept for callers.
 export function lightbox(job, { onReuse, index = 0, back = document.activeElement, open, walk, favourite } = {}) {
   const p = job.params, many = job.outputs.length > 1, path = job.outputs[index] || "";
   const opts = { onReuse, open, walk, favourite };
@@ -246,7 +246,7 @@ export function lightbox(job, { onReuse, index = 0, back = document.activeElemen
     else if (walk && many && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); go(e.key === "ArrowUp" ? -1 : 1); }
     else if (many && !walk && e.key === "ArrowLeft") go(-1);
     else if (many && !walk && e.key === "ArrowRight") go(1);
-    else if (favourite && e.metaKey && e.key.toLowerCase() === "l") { e.preventDefault(); favBtn.click(); }
+    else if (e.metaKey && e.key.toLowerCase() === "l") { e.preventDefault(); favBtn.click(); }
     else if (e.key === "Backspace" && e.metaKey) { e.preventDefault(); trash(); }
     else if (e.key === "Tab") { // focus stays inside
       const f = [...box.querySelectorAll("button:not(:disabled), a[href], [tabindex='0']")].filter((x) => x.offsetParent);
@@ -294,7 +294,7 @@ export function lightbox(job, { onReuse, index = 0, back = document.activeElemen
   const { change, make } = lightboxActions(job, index, () => close(false));
   const prompt = plainPrompt(p);
   let on = !!p.favourite;
-  const favBtn = favourite && h("button", { type: "button", class: "bt bt-secondary lb-fav", "aria-pressed": String(on), title: "Favourite (⌘L)", "aria-keyshortcuts": "Meta+L",
+  const favBtn = h("button", { type: "button", class: "bt bt-secondary lb-fav", "aria-pressed": String(on), title: "Favourite (⌘L)", "aria-keyshortcuts": "Meta+L",
     html: `${HEART_ICON}<span>Favourite</span><kbd aria-hidden="true">⌘L</kbd>`,
     onclick: () => { on = !on; favBtn.setAttribute("aria-pressed", String(on)); api.favourite(job.id, on).catch((e) => { on = !on; favBtn.setAttribute("aria-pressed", String(on)); toast(e.message, true); }); } });
   // the neighbours as a filmstrip: where you are, and a click away
@@ -314,22 +314,23 @@ export function lightbox(job, { onReuse, index = 0, back = document.activeElemen
   const box = h("div", { class: `lightbox${job.kind === "remove_background" ? " cutout" : ""}${strip ? " walk" : ""}`, role: "dialog", "aria-modal": "true", "aria-label": "Result",
     onclick: (e) => { if (e.target === box) close(); } },
     h("div", { class: "media", onclick: (e) => { if (e.target.classList.contains("media")) close(); } },
-      path ? media(path, { controls: true, large: true }) : h("p", {}, job.error || "No output"),
+      path ? (isVideo(path) ? player(media(path, { large: true })) : media(path, { large: true })) : h("p", {}, job.error || "No output"), // the app's own player bar (R4 #48)
       closeEsc(() => close(), { cls: "lb-close" }),
-      where, favBtn, arrows, strip),
+      where, arrows, strip),
     h("aside", {},
       prompt && h("section", {},
         h("div", { class: "lb-head" }, h("span", { class: "lb-label" }, "Prompt"),
           button("quiet", "Copy", { icon: "copy", compact: true, cls: "lb-copy", title: "Copy the prompt",
             onClick: () => navigator.clipboard.writeText(prompt).then(() => toast("Prompt copied"), (e) => toast(e.message, true)) })),
         h("p", { class: "lb-prompt" }, prompt)),
-      main && h("div", { class: "lb-main" }, main),
-      // words, not two bare icons (G3)
-      h("div", { class: "lb-files" }, downloadButton(job, { index, label: "Download", cls: "bt bt-secondary" }),
-        button("secondary", "Show in Finder", { icon: "finder", onClick: () => api.reveal(job.id).catch((e) => toast(e.message, true)) })),
+      // the same order as Gallery Info and the ⋯ menus (R4 #8): facts, Open in, hand-offs, Favourite · Download · Show in Finder, Trash
       h("dl", { class: "lb-details" }, rows.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, String(v))))),
+      main && h("div", { class: "lb-main" }, main),
       change.length > 0 && h("section", {}, h("h3", { class: "lb-label" }, "Change this picture"), h("div", { class: "lb-grid" }, change)),
       make.length > 0 && h("section", {}, h("h3", { class: "lb-label" }, "Make something new"), h("div", { class: "lb-grid" }, make)),
+      // words, not two bare icons (G3)
+      h("div", { class: "lb-files" }, favBtn, downloadButton(job, { index, label: "Download", cls: "bt bt-secondary" }),
+        button("secondary", "Show in Finder", { icon: "finder", onClick: () => api.reveal(job.id).catch((e) => toast(e.message, true)) })),
       h("span", { class: "grow" }),
       path && button("danger", "Move to Trash", { icon: "trash", cls: "lb-trash", kbd: "⌘⌫", title: "Move this result to the Trash (you can undo)", onClick: trash })),
   );

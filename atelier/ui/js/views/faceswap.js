@@ -291,11 +291,11 @@ function actions(job, index, a) {
   const large = { label: "Open large", icon: "fullscreen", kbd: "Space", title: "The result large, with its details",
     run: () => lightbox(job, { index, onReuse: a.reuse && (() => a.reuse.run()) }) };
   const finder = { ...a.finder, kbd: "⌥⌘R" }, reuse = a.reuse && { ...a.reuse, kbd: "⌘↑" };
-  if (isVideo(job.outputs[index] || "")) return { buttons: [a.swap], more: [large, "-", finder, "-", reuse] };
+  if (isVideo(job.outputs[index] || "")) return { buttons: [a.swap], more: [large, "-", a.fav, finder, "-", reuse] };
   const [extend, pop] = a.extend();
-  return { buttons: [a.animate, a.edit], after: [pop],
-    more: [large, "-", a.up2, a.up4, a.bg, { label: "Extend…", icon: "extend", run: () => extend.openFrom(document.querySelector(".canvas .result-bar [aria-haspopup=menu]")) }, "-",
-      { label: "Copy", icon: "copy", kbd: "⌘C", run: () => copyImage(job, index) }, finder, "-", a.swap, reuse] };
+  return { buttons: [a.animate, a.edit], after: [pop], // the shared order (R4 #8): Open large, hand-offs, Favourite · Show in Finder
+    more: [large, "-", a.swap, a.up2, a.up4, a.bg, { label: "Extend…", icon: "extend", run: () => extend.openFrom(document.querySelector(".canvas .result-bar [aria-haspopup=menu]")) }, "-",
+      a.fav, { label: "Copy", icon: "copy", kbd: "⌘C", run: () => copyImage(job, index) }, finder, reuse] };
 }
 
 // The caption over the toolbar (R2 F2): the face used, "Woman, 30s → Rainy street", then model · size · time
