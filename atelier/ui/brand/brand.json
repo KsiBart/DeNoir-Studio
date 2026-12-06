@@ -1,5 +1,5 @@
 {
-  "_about": "The product's brand, the only place the name lives: the window, Dock, folders (data, settings, logs), bundle id and installer all follow it. logo.svg is the master; run scripts/apply_brand.sh to regenerate logo.png, the app icon and the DMG background. After a rename, put the old name in previous_names: the app moves those folders to the new name once, leaving a link at the old path. The Python package and the Bonjour type keep the internal codename.",
+  "_about": "The product's brand, the only place the name lives: the window, Dock, folders (data, settings, logs), bundle id and installer all follow it. logo.svg is the master, logo-small.svg its small-size version for 64 px and below; run scripts/apply_brand.sh to regenerate logo.png, the app icon and the DMG background. After a rename, put the old name in previous_names: the app moves those folders to the new name once, leaving a link at the old path. The Python package and the Bonjour type keep the internal codename.",
   "name": "DeNoir Studio",
   "short_name": "DeNoir",
   "bundle_id": "io.github.ksibart.denoir-studio",

@@ -21,6 +21,7 @@
   --run: #60a5fa;      /* running: pills, the nav spinner, a running tile (6.6:1 on panel-2); violet is only focus and selection */
   --run-fill: #1d4ed8; /* running, filled under white text (6.7:1): the same dark blue in both themes */
   --keep-ring: #ec4899; /* rings and icons only, never under text */
+  --tile-edge: #ffffff14; /* 1 px inner edge on the logo tile, so its near-black shows on the dark ground; none in light */
   --radius: 14px;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   color-scheme: dark;
@@ -30,13 +31,13 @@
   :root:not([data-theme="dark"]) {
     --bg: #f6f6f8; --panel: #ffffff; --panel-2: #f0f0f4; --border: #e2e2ea;
     --text: #15151b; --muted: #5f5f6c; --accent: #6d28d9; color-scheme: light;
-    --ok: #166534; --warn: #92400e; --err: #b91c1c; --focus: #7c3aed; --run: #1d4ed8;  /* 4.5:1+ on white; #a78bfa would be 2.7:1 */  /* violet text 7.1:1 on white (#a78bfa was 2.7:1) */
+    --ok: #166534; --warn: #92400e; --err: #b91c1c; --focus: #7c3aed; --run: #1d4ed8; --tile-edge: transparent;  /* 4.5:1+ on white; #a78bfa would be 2.7:1 */  /* violet text 7.1:1 on white (#a78bfa was 2.7:1) */
   }
 }
 :root[data-theme="light"] {
   --bg: #f6f6f8; --panel: #ffffff; --panel-2: #f0f0f4; --border: #e2e2ea;
   --text: #15151b; --muted: #5f5f6c; --accent: #6d28d9; color-scheme: light;
-    --ok: #166534; --warn: #92400e; --err: #b91c1c; --focus: #7c3aed; --run: #1d4ed8;  /* 4.5:1+ on white; #a78bfa would be 2.7:1 */  /* violet text 7.1:1 on white (#a78bfa was 2.7:1) */
+    --ok: #166534; --warn: #92400e; --err: #b91c1c; --focus: #7c3aed; --run: #1d4ed8; --tile-edge: transparent;  /* 4.5:1+ on white; #a78bfa would be 2.7:1 */  /* violet text 7.1:1 on white (#a78bfa was 2.7:1) */
 }
 
 * { box-sizing: border-box; }
@@ -51,7 +52,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* sidebar */
 .sidebar { grid-column: 1; grid-row: 1 / -1; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--border); padding: 18px 12px; -webkit-app-region: drag; min-width: 0; overflow-x: hidden; overflow-y: auto; }  /* a long job line must never widen the sidebar over the screen */
 .brand { display: flex; align-items: center; gap: 11px; font-weight: 650; font-size: 18px; padding: 4px 8px 22px; letter-spacing: -.01em; }
-.brand img { width: 40px; height: 40px; border-radius: 10px; }
+.brand img { width: 40px; height: 40px; border-radius: 10px; outline: 1px solid var(--tile-edge); outline-offset: -1px; }
 nav { display: flex; flex-direction: column; gap: 2px; -webkit-app-region: no-drag; }
 nav a { display: flex; align-items: center; gap: 11px; padding: 9px 12px; border-radius: 10px; color: var(--muted); text-decoration: none; font-weight: 500; transition: background .15s, color .15s; }
 nav a[hidden] { display: none; } /* nav a's display:flex beats the browser's own [hidden] */
@@ -892,7 +893,7 @@ nav a.downloading::after { content: ""; position: absolute; right: 12px; top: 50
 .set-code { font: 13px ui-monospace, "SF Mono", monospace; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* About: the version and its update first, then the automatic checks and help */
 .set-row.set-hero { grid-template-columns: 56px 1fr auto; gap: 16px; padding: 18px; }
-.set-logo { width: 56px; height: 56px; border-radius: 13px; }
+.set-logo { width: 56px; height: 56px; border-radius: 13px; outline: 1px solid var(--tile-edge); outline-offset: -1px; }
 .set-big { font-size: 16px; }
 .set-notes { display: flex; flex-direction: column; align-items: flex-start; padding: 10px 14px; background: var(--panel-2); border-radius: 10px; font-size: 13px; line-height: 19px; color: var(--muted); }
 .set-notes b { color: var(--text); }
