@@ -332,10 +332,11 @@ def test_memory_budget_keeps_the_macos_reserve(monkeypatch):
     GB = 2**30
     monkeypatch.setattr(memory, "RESERVE", 25 * GB)
     monkeypatch.setattr(memory, "free_and_file_cache", lambda: (150 * GB, 40 * GB))
+    # this Mac's real `available` must not count: above 190 GB (an idle 256 GB Mac) it raised the budget and failed the test
+    monkeypatch.setattr(memory.psutil, "virtual_memory", lambda: types.SimpleNamespace(total=256 * GB, available=0))
     assert memory.budget(own=70 * GB, ceiling=240 * GB) == 235 * GB  # 70 + 150 + 40 - 25: no fixed percentage
     assert memory.budget(own=70 * GB, ceiling=200 * GB) == 200 * GB  # never above the GPU working set
     monkeypatch.setattr(memory, "free_and_file_cache", lambda: (5 * GB, 2 * GB))
-    monkeypatch.setattr(memory.psutil, "virtual_memory", lambda: types.SimpleNamespace(total=256 * GB, available=0))
     assert memory.budget(own=0, ceiling=240 * GB) == memory.MINIMUM  # a busy Mac: the job fails cleanly instead
     monkeypatch.setattr(memory.psutil, "virtual_memory", lambda: types.SimpleNamespace(total=256 * GB, available=97 * GB))
     assert memory.budget(own=0, ceiling=240 * GB) == 97 * GB - memory.RESERVE  # the room the memory wait saw, not vm_stat's lower count
