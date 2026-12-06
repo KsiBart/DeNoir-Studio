@@ -1,7 +1,8 @@
 """Long video (owner, 2026-12-06): a video longer than the model's longest single clip (Model.clip_seconds) is ONE job
 of joined clips that should read as one continuous shot (docs/LONG_VIDEO.md). Each clip after the first opens on the
-previous clip's last second (engines.overlap frames, and its sound), with the same seed and shape and a built-in
-continuation prompt beside the user's (clip_prompt; the user's prompt is never changed). The join drops that repeated
+previous clip's last second (engines.overlap frames, and its sound) and also sees the video's first picture (the
+start image, else clip 1's first frame: params.anchor), with the same seed and shape and a built-in continuation
+prompt beside the user's (clip_prompt; the user's prompt is never changed). The join drops that repeated
 second, matches the sound's level and crossfades it, so a join never clicks.
 
 params.frames is the whole length (frames - 1 = seconds × fps); the job records params.segments (how many clips).
@@ -81,16 +82,17 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
     seed = int(params["seed"]) if params.get("seed") not in (None, "", -1) else random.randrange(2**31)
     job.params["seed"] = params["seed"] = seed  # every clip the same: the scene keeps its look
     job.params["segments"] = n
-    tail, parts, note = None, [], None
+    tail, anchor, parts, note = None, params.get("image"), [], None
+    made = None  # the anchor this job made (text to video): deleted at the end
     try:
         for i, frames in enumerate(lengths):
             def prog(f, stage="", i=i):
                 progress((i + f) / n * 0.97, f"Clip {i + 1} of {n}{' · ' + stage if stage else ''}")
             p = {k: v for k, v in params.items() if k not in ("shape", "tail")} | {
                 "frames": frames, "seed": seed, "last_frame": True, "prompt": clip_prompt(params.get("prompt"), i)}
-            if tail:  # opens on the previous clip's last second instead of the start image
+            if tail:  # opens on the previous clip's last second instead of the start image, and sees the first picture
                 p.pop("image", None)
-                p["tail"] = tail.name
+                p["tail"], p["anchor"] = tail.name, anchor
             prog(0)
             files = [Path(f) for f in clip(p, prog)]
             if p.get("low_memory"):  # the engine marks its own params; the gallery and the estimate read the job's
@@ -99,6 +101,11 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
             part = mp4.with_name(f".{job.id}.part{i}.mp4")
             mp4.replace(part)
             parts.append(part)
+            if not anchor:  # text to video: clip 1's first frame is who and where
+                from . import posters
+
+                made = anchor = f".{uuid.uuid4().hex[:12]}.png"
+                posters.frame(part, 0).save(config.UPLOADS / anchor)
             if tail:
                 tail.unlink(missing_ok=True)
             tail = config.UPLOADS / f".{uuid.uuid4().hex[:12]}.npz"  # the engine's own frames and sound, never through a codec
@@ -115,8 +122,9 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
         log.warning("job %s: clip %d of %d failed", job.id, len(parts) + 1, n, exc_info=True)
         note = f"Clip {len(parts) + 1} of {n} failed ({friendly_error(e)}): kept the first {seconds(lengths[:len(parts)], fps)}"
     finally:
-        if tail:
-            tail.unlink(missing_ok=True)
+        for f in (tail, made and config.UPLOADS / made):
+            if f:
+                f.unlink(missing_ok=True)
     out = engines.output_path(job, "mp4")
     try:
         if not note:
@@ -135,9 +143,12 @@ def seconds(lengths: list[int], fps: float) -> str:
 
 
 def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
-    """One MP4 from clips that each open on the previous clip's last `lap` frames: those are dropped. Each clip's sound
-    starts where its first frame is shown and takes over where its own picture does (mix), so the sound stays in step
-    with the picture and a join never clicks or drops out."""
+    """One MP4 from clips that each open on the previous clip's last `lap` frames: those are dropped, except the last
+    few, which the picture crossfades over (the two clips decode the same moment a little differently). Each clip's
+    sound starts where its first frame is shown and takes over where its own picture does (mix), so the sound stays
+    in step with the picture and a join never clicks or drops out."""
+    import collections
+
     import av
     import numpy as np
     from fractions import Fraction
@@ -146,7 +157,8 @@ def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
     with av.open(str(parts[0])) as first:  # every stream exists before the first packet is written
         v, a = first.streams.video[0], first.streams.audio
         width, height, sr = v.codec_context.width, v.codec_context.height, a[0].rate if a else None
-    pcms, starts, written = [], [], 0
+    pcms, starts, written, held = [], [], 0, []
+    blend = min(8, lap - 1)  # frames the picture crossfades over at a join
     with av.open(str(out), "w") as dst:
         vs = dst.add_stream("libx264", rate=rate)
         vs.width, vs.height, vs.pix_fmt = width, height, "yuv420p"
@@ -154,22 +166,38 @@ def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
         if sr:
             aus = dst.add_stream("aac", rate=sr)
             aus.layout, aus.codec_context.time_base = "stereo", Fraction(1, sr)
+        def emit(px):
+            nonlocal written
+            frame = av.VideoFrame.from_ndarray(px, format="rgb24").reformat(format="yuv420p")
+            frame.pts, frame.time_base = written, 1 / rate
+            for packet in vs.encode(frame):
+                dst.mux(packet)
+            written += 1
+
         for i, part in enumerate(parts):
-            starts.append(round(max(0, written - lap) * sr / float(rate)) if sr and i else 0)  # where clip i's frame 0 is shown
+            shown = written + len(held)  # frames before clip i's own
+            starts.append(round(max(0, shown - lap) * sr / float(rate)) if sr and i else 0)  # where clip i's frame 0 is shown
+            tail = collections.deque()  # the clip's last `blend` frames wait for the next clip's matching ones
             with av.open(str(part)) as src:
                 for k, frame in enumerate(src.decode(video=0)):
+                    px = frame.to_ndarray(format="rgb24")
                     if i and k < lap:
+                        j = k - (lap - len(held))
+                        if j >= 0:
+                            w = (j + 1) / (len(held) + 1)
+                            emit((held[j] * (1 - w) + px * w).round().astype(np.uint8))
                         continue
-                    frame = frame.reformat(format="yuv420p")
-                    frame.pts, frame.time_base = written, 1 / rate
-                    for packet in vs.encode(frame):
-                        dst.mux(packet)
-                    written += 1
+                    tail.append(px)
+                    if len(tail) > blend:
+                        emit(tail.popleft())
+            held = list(tail)
             if sr:
                 with av.open(str(part)) as src:  # a second pass: the picture's pass skipped the sound's packets
                     rs = av.AudioResampler(format="fltp", layout="stereo", rate=sr)
                     blocks = [r.to_ndarray() for f in src.decode(audio=0) for r in rs.resample(f)] + [r.to_ndarray() for r in rs.resample(None)]
                     pcms.append(np.concatenate(blocks, axis=1).astype(np.float32) if blocks else np.zeros((2, 0), np.float32))
+        for px in held:
+            emit(px)
         for packet in vs.encode():
             dst.mux(packet)
         if sr:
@@ -185,9 +213,9 @@ def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
 
 def mix(pcms: list, starts: list[int], total: int, sr: int, lead: int):
     """The clips' sound [2, samples] laid end to end, each from its start sample (where its frame 0 is shown). A later
-    clip's first `lead` samples repeat the end of the one before: its level is matched to that stretch (within 6 dB),
-    and it crossfades in over the stretch's last half second, ending where its own picture starts (equal gain where
-    the two agree, equal power where they do not). One that would leave a gap starts 10 ms before the earlier one ends
+    clip's first `lead` samples repeat the end of the one before. Its level is matched (within 12 dB): its first second
+    after its own picture starts is made as loud as the second before that. It crossfades in over the repeated
+    stretch's last half second, ending where its picture starts (equal gain where the two agree, equal power where not). One that would leave a gap starts 10 ms before the earlier one ends
     instead (shortcut: a little ahead of its picture, unnoticeable, and it never adds up over the clips)."""
     import numpy as np
 
@@ -199,9 +227,10 @@ def mix(pcms: list, starts: list[int], total: int, sr: int, lead: int):
         if not end:
             sound = pcm
             continue
-        both = min(lead, end - at, pcm.shape[1])
-        if both > 0 and rms(sound[:, at:at + both]) > 1e-4 and rms(pcm[:, :both]) > 1e-4:
-            pcm = pcm * np.float32(np.clip(rms(sound[:, at:at + both]) / rms(pcm[:, :both]), 0.5, 2.0))
+        switch = min(at + lead, end)  # where its own picture starts
+        before, after = rms(sound[:, max(0, switch - sr):switch]), rms(pcm[:, lead:lead + sr] if pcm.shape[1] > lead else pcm)
+        if before > 1e-4 and after > 1e-4:  # the second after the switch as loud as the second before it
+            pcm = pcm * np.float32(np.clip(before / after, 0.25, 4.0))
         cut = max(0, min(at + lead - fade, end - least))
         pcm = pcm[:, max(0, cut - at):]
         w = min(end - cut, fade, pcm.shape[1])

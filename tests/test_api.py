@@ -1867,6 +1867,8 @@ def test_a_long_video_is_one_job_of_joined_clips():
     assert {"Clip 1 of 3", "Clip 2 of 3", "Clip 3 of 3"} <= stages
     assert len({c["seed"] for c in calls}) == 1 and j["params"]["seed"] == calls[0]["seed"]  # one seed: the scene keeps its look
     assert "tail" not in calls[0] and calls[1]["tail"] != calls[2]["tail"]  # each clip opens on the last second before it
+    assert "anchor" not in calls[0] and calls[1]["anchor"] == calls[2]["anchor"]  # text to video: clip 1's first frame
+    assert not (config.UPLOADS / calls[1]["anchor"]).exists()  # made for the job, gone after it
     assert calls[1]["tail_frames"] == calls[2]["tail_frames"] == 25 and not list(config.UPLOADS.glob(".*.npz"))  # used, then gone
     assert calls[0]["prompt"] == "waves. Natural ambient sound only: no music, no speech." == long_video.clip_prompt("waves", 0)
     assert all(c["prompt"].startswith(long_video.CONTINUE + " waves.") and c["prompt"].endswith(long_video.SOUND_ON) for c in calls[1:])
@@ -1875,6 +1877,24 @@ def test_a_long_video_is_one_job_of_joined_clips():
     assert frames == sum(c["frames"] for c in calls) - 2 * 25 and abs(seconds - 40) < 0.5
     assert not list((config.OUTPUTS / Path(j["outputs"][0]).parent).glob(".*.part*"))  # the clips are gone, the video stays
     assert j["params"]["frames"] == 40 * 24 + 1 and "long_note" not in j["params"]
+
+
+def test_a_long_video_from_a_photo_anchors_every_clip_on_it():
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (90, 120, 150)).save(buf, "PNG")
+    photo = client.put("/api/uploads/start.png", content=buf.getvalue()).json()["name"]
+    calls = []
+    FakeEngine.run = long_clip_engine(calls)
+    try:
+        j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "image": photo, "frames": 30 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
+    finally:
+        FakeEngine.run = orig_run
+    assert j["state"] == "done" and calls[0]["image"] == photo and "anchor" not in calls[0]
+    assert all(c["anchor"] == photo and "image" not in c for c in calls[1:]) and (config.UPLOADS / photo).exists()
 
 
 def test_a_failed_clip_keeps_the_ones_before_it():
