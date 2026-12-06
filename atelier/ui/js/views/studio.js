@@ -2,7 +2,7 @@
 // selected result, the progress of the running job, and a strip of this kind's recent results.
 
 import { api, avatarOf, jobsOf, likeness, MAX_TEAM, screenOf, state, subscribe, teamOf } from "../store.js";
-import { button, didntFinish, errorCard, faceLockLine, faceLockNote, switchRow, icon, ICONS, kindLabel, likeness as inWords, modelName, openMenu, pill, player, resultToolbar, rovingFocus, statusLine, stopButton, trashResult, waitingIndex } from "../kit.js";
+import { button, didntFinish, errorCard, faceLockLine, faceLockNote, lockSentence, switchRow, icon, ICONS, kindLabel, likeness as inWords, modelName, openMenu, pill, player, resultToolbar, rovingFocus, statusLine, stopButton, trashResult, waitingIndex } from "../kit.js";
 import { newAvatar, showAvatar } from "./avatars.js";
 import { duration, h, isVideo, lightbox, media, pct, toast } from "../ui.js";
 import { openCompare } from "./compare.js";
@@ -399,24 +399,22 @@ export function badge(j) {
     : j.kind === "upscale" ? h("span", { class: "badge" }, `Upscaled ×${p.scale_used || p.scale || 2}`) : j.kind === "remove_background" ? h("span", { class: "badge" }, "No background") : null;
   // each avatar with its lowest likeness over the run's outputs, in words: "Mira · Strong match"; the numbers in the tooltip
   const low = (id) => Math.min(...(j.outputs.length ? j.outputs : [0]).map((_, i) => likeness(p, i)[id]).filter((x) => x != null));
-  const said = team.map((id) => [avatarOf(id)?.name || "Avatar", Number.isFinite(low(id)) ? inWords(low(id)) : null]);
-  // amber with ⚠ when a picture's face was not locked or looks weak (under WEAK), so the bad one is found from the strip
+  // amber with ⚠ when a picture's face was not locked or looks weak (under WEAK), so the bad one is found from the strip;
+  // not locked says so instead of a likeness word, which would read as "the face is right" (r4 #29)
   const skipped = j.state === "done" && j.outputs.some((_, i) => faceLockNote(j, i)), weak = team.some((id) => low(id) < WEAK);
-  const tip = said.map(([n, w]) => `${n}: ${w ? w.title : "no likeness measured"}`).join("\n");
+  const said = team.map((id) => [avatarOf(id)?.name || "Avatar", skipped ? { word: "Not locked", tone: "warn" } : Number.isFinite(low(id)) ? inWords(low(id)) : null]);
+  const tip = team.map((id, i) => `${said[i][0]}: ${Number.isFinite(low(id)) ? inWords(low(id)).title : "no likeness measured"}`).join("\n");
   return h("span", { class: `badge${skipped || weak ? " badge-warn" : ""}`, title: skipped ? `${tip}\nFace not locked on ${j.outputs.length > 1 ? "a picture of this run" : "this picture"}` : tip },
     (skipped || weak) && icon("alert"), said.flatMap(([n, w], i) => [i ? " · " : "", n, w && [" ", h("span", { class: `lk lk-${w.tone}` }, w.word)]]));
 }
 
-// A1: a picture (or clip) of an avatar whose face was not locked says so under it, with why and a way out. Older runs
-// have one note for the whole run (face_lock_note): it is shown on every picture of that run.
-const LOCK_WHY = [[/content check/i, "FaceFusion's content check refused it"], [/^no face found/i, "No face was found in the picture"],
-  [/not enough memory/i, "There was not enough memory for FaceFusion"], [/was not found in the picture/i, null], [/./, "FaceFusion stopped before it finished"]];
+// A1: a picture (or clip) of an avatar whose face was not locked says so under it, with why and a way out; the likeness
+// gets its own line, about the picture as drawn (r4 #29). Older runs have one note for the whole run (face_lock_note).
 export function lockCard(job, index) {
   if (!teamOf(job.params).length || job.state !== "done") return null;
-  const note = faceLockNote(job, index);
+  const note = lockSentence(job, index);
   if (!note) return null;
-  const said = note.replace(/^Face not locked · /, ""), what = job.kind === "video" ? "clip" : "picture";
-  const why = (LOCK_WHY.find(([re]) => re.test(said))[1] || `${said[0].toUpperCase()}${said.slice(1)}`) + `, so it stays as drawn`;
+  const what = job.kind === "video" ? "clip" : "picture";
   const team = teamOf(job.params), score = team.length === 1 ? likeness(job.params, index)[team[0]] : null;
   const look = score != null && inWords(score);
   const who = avatarOf(team[0])?.name || "The avatar";
@@ -428,8 +426,7 @@ export function lockCard(job, index) {
     } });
   const log = button("quiet", "Show log", { compact: true, title: "Open this job in Monitor", attrs: { "data-act": "lock-log" }, onClick: () => showInMonitor(job.id) });
   return h("div", { class: "lock-card", role: "note" }, icon("alert"),
-    h("p", {}, h("b", {}, `Face not locked on this ${what}.`), " ",
-      h("span", { title: look ? look.title : null }, why, look ? ` · ${who}: ${look.word.toLowerCase()}.` : ".")),
+    h("p", {}, h("b", {}, note), look && h("span", { class: "lock-look", title: look.title }, `Looks like ${who}: `, h("span", { class: `lk lk-${look.tone}` }, look.word))),
     h("span", { class: "lock-acts" }, retry, log));
 }
 

@@ -51,6 +51,7 @@
 //       line "Image didn't finish · not enough memory" (no model name).
 //   failedToast(job)                         a failure on another screen: line + reason, and "Open <Screen>"
 //   faceLockNote(job, index?) -> "Face not locked · <reason>" | ""  (index: that output's note)   faceLockLine(job) -> <p class="lock-note"> (amber) | null
+//   lockSentence(job, index?) -> "Face not locked · FaceFusion stopped early. Kept as drawn." | ""   the words on screen
 //   waitingIndex(job) -> n                  "Waiting #n": its place among the waiting jobs only (1-based), 0 if not waiting
 //   waitingCount(screen?) -> n              waiting jobs, all or one screen's ("image", "video", "faceswap", "avatars")
 //   queueLine() -> "Joins the queue · Waiting #3" | ""   a job about to be sent: where it lands (make lines, Extend, the toast)
@@ -551,7 +552,15 @@ export function faceLockNote(job, index) {
   if (found) return `Face not locked · ${found[1]}`;
   return `Face not locked · ${/content|exit 3/i.test(n) ? "FaceFusion's content check stopped it" : /no (?:source )?face/i.test(n) ? "no face found" : "FaceFusion stopped before it finished"}`;
 }
-export const faceLockLine = (job) => { const n = faceLockNote(job); return n ? h("p", { class: "lock-note", role: "note" }, icon("alert"), h("span", {}, n)) : null; };
+// "Face not locked · FaceFusion stopped early. Kept as drawn." (r4 #29): what happened and what you got, one sentence each
+const LOCK_WHY = [[/content check/i, "FaceFusion's content check refused it"], [/no face found/i, "No face was found"],
+  [/not enough memory/i, "Not enough memory for FaceFusion"], [/was not found in the picture/i, null], [/./, "FaceFusion stopped early"]];
+export function lockSentence(job, index) {
+  const said = faceLockNote(job, index).replace(/^Face not locked · /, "");
+  if (!said) return "";
+  return `Face not locked · ${LOCK_WHY.find(([re]) => re.test(said))[1] || said}. Kept as drawn.`;
+}
+export const faceLockLine = (job) => { const n = lockSentence(job); return n ? h("p", { class: "lock-note", role: "note" }, icon("alert"), h("span", {}, n)) : null; };
 
 // The server's run order (state.waiting) when it has been read, else oldest first
 const waitingJobs = () => {
