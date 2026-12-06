@@ -304,15 +304,15 @@ export function videoView() {
         examples));
   };
 
-  // Camera and Motion without the helper (with it they sit on the Enhance card): one of each, a second click clears it;
+  // Camera and Motion without the helper (with it they sit on the Enhance card): Auto first (r4 #21), one of each, a second click goes back to Auto;
   // Generate appends the words to the prompt it sends, the box keeps yours (as Image's Style chips)
   let chipFocus = null; // the chip just clicked: focused again once the rows, filled after the rebuild, are back
   const chipRows = () => {
     const box = h("div", { class: "prompt-chips" });
     api.prompts().then((all) => { box.replaceChildren(...[["camera", "Camera"], ["motion", "Motion"]].filter(([k]) => all.video_chips?.[k]?.length).map(([k, name]) =>
       h("div", { class: "chip-row", role: "group", "aria-label": name }, h("span", { class: "chip-row-label", "aria-hidden": "true" }, name),
-        all.video_chips[k].map((c) => h("button", { type: "button", class: `chip sm${chips[k] === c.value ? " on" : ""}`, "aria-pressed": String(chips[k] === c.value), "data-k": `${k}:${c.value}`,
-          title: `Adds “${c.suffix.slice(2)}”`, onclick: () => { chips[k] = chips[k] === c.value ? null : c.value; chipFocus = `${k}:${c.value}`; build(); } }, c.label)))));
+        [{ value: null, label: "Auto", suffix: "" }, ...all.video_chips[k]].map((c) => h("button", { type: "button", class: `chip sm${chips[k] === c.value ? " on" : ""}`, "aria-pressed": String(chips[k] === c.value), "data-k": `${k}:${c.value}`,
+          title: c.value == null ? "Leave it to your prompt" : `Adds “${c.suffix.slice(2)}”`, onclick: () => { chips[k] = chips[k] === c.value ? null : c.value; chipFocus = `${k}:${c.value}`; build(); } }, c.label)))));
       if (chipFocus) box.querySelector(`[data-k="${CSS.escape(chipFocus)}"]`)?.focus();
       chipFocus = null;
     }, () => {});

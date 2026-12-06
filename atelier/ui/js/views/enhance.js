@@ -54,14 +54,21 @@ console.assert(JSON.stringify(keptDropped("a red bicycle by a stone wall, slow c
   '{"kept":["red bicycle","stone wall","slow camera"],"dropped":[]}', "keptDropped");
 
 // Video's chips (R2 V3): how the camera moves, how much moves, what you hear. Sent as `hint` (prompt_helper.HINTS);
-// null = as written. Remembered while the app runs; with the helper off Video's composer shows Camera and Motion itself
+// null = Auto (your prompt decides). Remembered while the app runs; with the helper off Video's composer shows Camera and Motion itself
 // and appends them to the prompt it sends (studio.withChips).
 const CHIPS = [
-  ["camera", "Camera", [[null, "As written"], ["still", "Still"], ["slow push-in", "Slow push-in"], ["pan", "Pan"], ["orbit", "Orbit"], ["handheld", "Handheld"]]],
-  ["motion", "Motion", [["subtle", "Subtle"], ["natural", "Natural"], ["lively", "Lively"]]],
+  ["camera", "Camera", [[null, "Auto"], ["still", "Still"], ["slow push-in", "Slow push-in"], ["pan", "Pan"], ["orbit", "Orbit"], ["handheld", "Handheld"]]],
+  ["motion", "Motion", [[null, "Auto"], ["subtle", "Subtle"], ["natural", "Natural"], ["lively", "Lively"]]],
   ["sound", "Sound", [["ambient", "Ambient"], ["speech", "Speech"], ["music", "Music"], ["silent", "Silent"]]],
 ];
 export const hint = { camera: null, motion: null, sound: null };
+// A camera move in your words that the helper dropped -> the Camera chip that says it (r4 #21): "slow camera" -> slow push-in
+export function cameraChip(phrase) {
+  const w = phrase.toLowerCase();
+  return /\b(?:still|static|locked)\b/.test(w) ? "still" : /\bpush|\bdolly|\bzoom|\bslow\b.*\b(?:camera|move)/.test(w) ? "slow push-in"
+    : /\bpan/.test(w) ? "pan" : /\borbit|\bcircl/.test(w) ? "orbit" : /\bhand-?held|\bshak/.test(w) ? "handheld" : null;
+}
+console.assert(cameraChip("slow camera") === "slow push-in" && cameraChip("panning") === "pan" && cameraChip("red bicycle") === null, "cameraChip");
 
 const MAX_PROMPT = 4000; // prompt_helper.MAX_PROMPT
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return url || ""; } };
@@ -148,11 +155,11 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
     };
     let head, body, foot;
     // a chip changed with the card open asks again; Motion and Sound go back to "as written" on a second click
-    const chipRows = kind === "video" && ["loading", "done"].includes(s.state) && h("div", { class: "enh-chips" }, CHIPS.map(([key, name, opts]) => {
+    const chipRows = () => kind === "video" && ["loading", "done"].includes(s.state) && h("div", { class: "enh-chips" }, CHIPS.map(([key, name, opts]) => {
       const row = h("div", { class: "enh-chip-row", role: "group", "aria-label": name }, h("span", { class: "enh-chip-label", "aria-hidden": "true" }, name),
         opts.map(([v, label]) => h("button", { type: "button", class: `chip sm${hint[key] === v ? " on" : ""}`, "aria-pressed": String(hint[key] === v), "data-chip": `${key}:${v}`,
-          title: v == null ? "Leave the camera to your prompt" : hint[key] === v && key !== "camera" ? "Click again to leave it to your prompt" : null,
-          onclick: () => { hint[key] = hint[key] === v && key !== "camera" ? null : v; chipFocus = `${key}:${v}`; run(); } }, label)));
+          title: v == null ? "Leave it to your prompt" : hint[key] === v && key === "sound" ? "Click again to leave it to your prompt" : null,
+          onclick: () => { hint[key] = hint[key] === v && key === "sound" ? null : v; chipFocus = `${key}:${v}`; run(); } }, label)));
       rovingFocus(row, "button");
       return row;
     }));
@@ -164,6 +171,10 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
     } else if (s.state === "done") {
       const words = s.enhanced.split(/\s+/).filter(Boolean).length;
       const kd = kind === "video" && keptDropped(sent, s.enhanced);
+      // a dropped camera move picks its chip (only when Camera is still Auto), and says so in green
+      const moved = kd && hint.camera == null ? kd.dropped.map((d) => [d, cameraChip(d)]).find(([, c]) => c) : null;
+      if (moved) { hint.camera = moved[1]; kd.dropped = kd.dropped.filter((d) => d !== moved[0]); }
+      const chipName = moved && CHIPS[0][2].find(([v]) => v === moved[1])[1];
       head = ["Enhanced prompt", !s.local && ["Remote", "warn"], [s.local && s.model, s.local ? "on this Mac" : hostOf(s.address), `${(s.ms / 1000).toFixed(1)} s`]];
       body = h("div", { class: "enh-body" },
         (s.warnings || []).map((w) => h("p", { class: "enh-warn" }, icon("alert"), h("span", {}, w))),
@@ -171,8 +182,9 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
           h("div", { class: "enh-col" }, h("div", { class: "enh-label" }, "Yours · unchanged"), h("p", {}, sent)),
           h("div", { class: "enh-col" }, h("div", { class: "enh-label" }, h("span", {}, `Enhanced for ${modelName(model()) || (kind === "video" ? "video" : "images")}`), h("span", {}, `${words} words`)),
             h("p", { class: "enh-text" }, diffWords(sent, s.enhanced).flatMap((r, i) => [i ? " " : "", r.added ? h("u", {}, r.text) : r.text])),
-            kd && kd.kept.length + kd.dropped.length > 0 && h("p", { class: "enh-kept" },
-              kd.kept.length > 0 && h("span", { class: "ok" }, `✓ Kept from yours: ${kd.kept.join(", ")}`), kd.kept.length > 0 && kd.dropped.length > 0 && " · ",
+            kd && kd.kept.length + kd.dropped.length + (moved ? 1 : 0) > 0 && h("p", { class: "enh-kept" },
+              kd.kept.length > 0 && h("span", { class: "ok" }, `✓ Kept from yours: ${kd.kept.join(", ")}`), kd.kept.length > 0 && (moved || kd.dropped.length > 0) && " · ",
+              moved && h("span", { class: "ok" }, `${moved[0]} → ${chipName}`), moved && kd.dropped.length > 0 && " · ",
               kd.dropped.length > 0 && h("span", { class: "warn" }, `Dropped: ${kd.dropped.join(", ")}`)))));
       foot = [button("primary", "Use enhanced", { kbd: "⌘↩", onClick: use, attrs: { "data-act": "use" } }), act.keep(true),
         kind === "video" ? button("quiet", "Try again with these", { icon: "reuse", onClick: () => run(), attrs: { "data-act": "again" } }) : act.again(false),
@@ -188,7 +200,7 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
       h("header", { class: "enh-head" }, icon("sparkle"), h("h3", {}, title), p && pill(null, { label: p[0], tone: p[1] }),
         h("span", { class: "enh-meta", title: s.model ? `Model: ${s.model}` : null }, meta.filter(Boolean).flatMap((m, i) => [i ? " · " : "", m])),
         button("quiet", "", { icon: "close", compact: true, title: s.state === "loading" ? "Stop (esc)" : "Keep mine (esc)", onClick: () => close() })),
-      body, chipRows || "", h("footer", { class: "enh-foot" }, foot), said); // native replaceChildren prints false: only video has chip rows
+      body, chipRows() || "", h("footer", { class: "enh-foot" }, foot), said); // native replaceChildren prints false: only video has chip rows
     card.dataset.state = s.state;
     card.hidden = false;
     said.textContent = s.state === "loading" ? "" : title;
