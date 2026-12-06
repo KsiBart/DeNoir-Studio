@@ -132,7 +132,8 @@ export function modelsView() {
   const checked = new Set(ESSENTIALS.filter((e) => e[2]).map((e) => e[0]));
 
   const checkNote = h("span", { class: "mdl-checked", role: "status" });
-  const checkBtn = button("secondary", "Check for model updates", { // About's button checks the app (R4 #91) icon: ICON.refresh, onClick: async () => {
+  // About's button checks the app; this one the models (R4 #91)
+  const checkBtn = button("secondary", "Check for model updates", { icon: ICON.refresh, onClick: async () => {
     checking = true; checkBtn.disabled = true; renderCheck();
     try { await api.checkUpdates(); } catch (e) { toast(e.message, true); }
     checking = false; checkBtn.disabled = false; renderCheck();
