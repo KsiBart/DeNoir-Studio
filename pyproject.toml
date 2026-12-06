@@ -33,6 +33,9 @@ atelier-mcp = "atelier.mcp_server:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "httpx>=0.28"]
+mlx-video = [
+    "ltx-core-mlx",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -43,3 +46,6 @@ packages = ["atelier"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv.sources]
+ltx-core-mlx = { git = "https://github.com/dgrauet/ltx-2-mlx", subdirectory = "packages/ltx-core-mlx", rev = "fb838fbdde30b8f93b6bdf27099528946181c524" }
