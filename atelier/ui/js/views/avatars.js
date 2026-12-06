@@ -2,7 +2,7 @@
 
 import { api, state, subscribe, teamOf } from "../store.js";
 import { button, contextMenu, emptyState, fmt, friendlyError, icon, likeness as inWords, moreMenu, pill, rovingFocus, statusText, stopButton, timeLeft } from "../kit.js";
-import { h, mediaUrl, pct, toast } from "../ui.js";
+import { galleryLink, h, mediaUrl, pct, toast } from "../ui.js";
 import { useAvatarInImage } from "./image.js";
 import { useAvatarInVideo } from "./video.js";
 import { showPersonInGallery } from "./gallery.js";
@@ -88,19 +88,21 @@ function openSheet(tab) {
   dlg.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go.click(); } };
 
   // the photos: each labelled with who is in it (Person 1, 2…), then "Add photo" (click or drop, up to four)
-  const addPhotos = async (files) => {
+  const addPhotos = async (files) => { // files, or upload names picked from the Gallery
     const room = MAX_PHOTOS - form.photos.length;
-    const take = [...files].filter((f) => f.type.startsWith("image/")).slice(0, room);
+    const take = [...files].filter((f) => typeof f === "string" || f.type.startsWith("image/")).slice(0, room);
     if (!take.length) return;
     adding = true;
     render();
     try {
-      for (const f of take) form.photos.push((await api.upload(f)).name);
+      for (const f of take) form.photos.push(typeof f === "string" ? f : (await api.upload(f)).name);
     } catch (e) { toast(`Upload failed: ${e.message}`, true); }
     adding = false;
     findPeople(render);
   };
   let adding = false;
+  const pickMore = () => { const room = MAX_PHOTOS - form.photos.length, g = room > 0 && !adding && galleryLink(addPhotos, { max: room, label: "pick from Gallery" });
+    return g ? [" or ", g] : []; };
   const photoRow = () => {
     const labels = (i) => (form.people || []).map((p, k) => (p.in || []).includes(i) && `Person ${k + 1}`).filter(Boolean);
     const tiles = form.photos.map((n, i) => h("figure", { class: "av-photo" }, h("img", { src: `/uploads/${n}`, alt: `Photo ${i + 1}` }),
@@ -150,7 +152,7 @@ function openSheet(tab) {
           h("button", { type: "button", class: form.from === k ? "on" : "", "aria-pressed": String(form.from === k),
             onclick: () => { form.from = k; render(); dlg.querySelector(`.seg button[aria-pressed="true"]`)?.focus(); } }, label)))),
       h("div", { class: "field" }, h("label", { for: "av-name" }, "Name"), name),
-      photos ? h("div", { class: "field" }, h("div", { class: "av-lbl" }, h("span", {}, "Photos"), h("small", {}, `1–${MAX_PHOTOS} photos · drop more here`)), photoRow())
+      photos ? h("div", { class: "field" }, h("div", { class: "av-lbl" }, h("span", {}, "Photos"), h("small", {}, `1–${MAX_PHOTOS} photos · drop more here`, ...pickMore())), photoRow())
         : h("div", { class: "field" }, h("label", { for: "av-desc" }, "What they look like", h("output", {}, "age, face, hair, eyes, marks")), desc),
       photos && (form.finding || form.people || form.problem) && h("div", { class: "field" }, whoRow()),
       photos && h("label", { class: "av-consent" }, consent, "This person is fictional, or agreed to be drawn"),
@@ -380,15 +382,15 @@ function openAvatar(id, { at = 0 } = {}) {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); step(e.key === "ArrowLeft" ? -1 : 1); }
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); dlg.querySelector(".av-view-acts .bt-primary")?.click(); }
   };
-  const addPhotos = async (a, files) => {
+  const addPhotos = async (a, files) => { // files, or upload names picked from the Gallery
     const room = MAX_PHOTOS - (a.sources || []).filter((x) => x.person).length;
-    const take = [...files].filter((f) => f.type.startsWith("image/")).slice(0, room);
+    const take = [...files].filter((f) => typeof f === "string" || f.type.startsWith("image/")).slice(0, room);
     if (!take.length) return;
     adding = true;
     render();
     try {
       const names = [];
-      for (const f of take) names.push((await api.upload(f)).name);
+      for (const f of take) names.push(typeof f === "string" ? f : (await api.upload(f)).name);
       await api.addAvatarPhotos(a.id, names);
     } catch (e) { toast(e.message, true); }
     adding = false;
@@ -443,12 +445,13 @@ function openAvatar(id, { at = 0 } = {}) {
         h("p", {}, `The cut-out is compared with the face you picked.${alone ? ` Only one photo shows ${a.name}${busy || room < 1 ? "." : `: add ${room > 1 ? `1–${Math.min(3, room)} more` : "one more"} of them for a steadier likeness.`}` : ""}`));
     })();
     const input = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: () => addPhotos(a, input.files) });
+    const gal = !adding && room > 0 && galleryLink((names) => addPhotos(a, names), { max: room, label: "pick from Gallery" });
     const more = photo && !busy && room > 0 && state.features?.avatar_photos !== false && h("section", { class: "av-view-add",
       ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add("over"); }, ondragleave: (e) => e.currentTarget.classList.remove("over"),
       ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove("over"); addPhotos(a, e.dataTransfer.files); } },
     h("h3", {}, `Add photos of ${a.name}`),
     h("div", {}, button("secondary", adding ? "Adding…" : "Add photos…", { icon: PHOTO_PLUS, compact: true, disabled: adding, onClick: () => input.click() }),
-      h("small", {}, `or drop them here · up to ${room}`), input));
+      h("small", {}, "or drop them here", ...(gal ? [", or ", gal] : []), ` · up to ${room}`), input));
     const desc = !photo && a.description && h("section", { class: "av-view-desc" }, h("h3", {}, "Description"), h("p", {}, a.description),
       !busy && button("quiet", "Edit description…", { compact: true, onClick: () => { close(); editDescription(a); } }));
     const acts = draft ? [

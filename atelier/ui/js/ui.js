@@ -1,7 +1,7 @@
 // Small DOM helpers shared by all views. No framework: `h(tag, props, ...children)` builds elements.
 
-import { api, likeness as scoresOf, state, teamOf } from "./store.js";
-import { button, closeEsc, faceLockNote, fmt, jobTime, likeness, modelName, trashResult } from "./kit.js";
+import { api, jobsOf, likeness as scoresOf, state, teamOf } from "./store.js";
+import { button, closeEsc, emptyState, faceLockNote, fmt, jobTime, kindLabel, likeness, modelName, rovingFocus, trashResult } from "./kit.js";
 import { lightboxActions, nth, plainPrompt } from "./views/studio.js";
 
 export function h(tag, props = {}, ...children) {
@@ -133,6 +133,89 @@ export function dropZone({ label, accept = "image/*", hint = "", value = null, o
   });
   return h("div", {}, zone, row);
 }
+
+// ---- the Gallery as an input: every slot that takes a photo can take a result too (owner, 2026-12-06) ----------
+// Each finished file, newest first; videos only where the slot takes one (Face Swap's target).
+const galleryFiles = (video) => jobsOf("").filter((j) => (j.state === "done" || j.state === "cancelled") && j.outputs.length)
+  .flatMap((j) => j.outputs.map((out, i) => ({ j, i, out }))).filter((x) => video || !isVideo(x.out));
+
+// "Drop a photo, Choose… or Gallery…": the slot's words, the Gallery link only while it has something to give.
+// onPick(names): upload names, one unless `max` > 1.
+export function chooseLine(lead, choose, onPick, opts) {
+  const c = h("button", { type: "button", class: "link-btn", onclick: choose }, "Choose…"), g = galleryLink(onPick, opts);
+  return g ? h("span", {}, `${lead}, `, c, " or ", g) : h("span", {}, `${lead} or `, c);
+}
+export const hasGallery = (video = false) => galleryFiles(video).length > 0;
+export function galleryLink(onPick, { video = false, max = 1, label = "Gallery…", cls = "link-btn" } = {}) {
+  if (!hasGallery(video)) return null;
+  return h("button", { type: "button", class: cls, "aria-haspopup": "dialog", onclick: async () => { const names = await pickFromGallery({ video, max }); if (names.length) onPick(names); } }, label);
+}
+
+// The picker sheet (board "Pick from Gallery"): the Gallery's tiles, arrows move, ↩ or a click picks (with `max` > 1
+// they toggle and the button adds them), esc closes. The pick is copied server-side (POST /api/jobs/{id}/use): the
+// slot gets an ordinary upload name, as if the file had been dropped. Resolves to [] when closed.
+export function pickFromGallery({ video = false, max = 1 } = {}) {
+  const PAGE = 60, files = galleryFiles(video), many = max > 1, picked = [];
+  const back = document.activeElement;
+  return new Promise((done) => {
+    const dlg = h("dialog", { class: "sheet gpick", "aria-labelledby": "gpick-title" });
+    const end = (names) => { dlg.close(); dlg.remove(); back?.focus?.(); done(names); };
+    const grid = h("div", { class: `g-grid${many ? " g-selecting" : ""}`, role: "listbox", "aria-labelledby": "gpick-title", "aria-multiselectable": String(many) });
+    const add = many && button("primary", "Add", { kbd: "⌘↩", disabled: true, onClick: () => use(picked) });
+    const sync = () => {
+      grid.querySelectorAll(".g-tile").forEach((t) => { const on = picked.includes(files[t.dataset.n]); t.classList.toggle("sel", on); t.setAttribute("aria-selected", String(on)); });
+      if (add) { add.disabled = !picked.length || busy; add.querySelector("span").textContent = picked.length ? `Add ${picked.length} ${picked.length === 1 ? "photo" : "photos"}` : "Add"; }
+    };
+    let busy = false;
+    const use = async (list) => {
+      if (busy || !list.length) return;
+      busy = true; dlg.classList.add("busy"); sync();
+      try { end(await Promise.all(list.map((x) => api.useResult(x.j.id, x.i).then((r) => r.name)))); }
+      catch (e) { busy = false; dlg.classList.remove("busy"); sync(); toast(e.message, true); }
+    };
+    const choose = (x) => {
+      if (!many) return use([x]);
+      const at = picked.indexOf(x);
+      if (at >= 0) picked.splice(at, 1);
+      else if (picked.length < max) picked.push(x);
+      else return toast(`Up to ${max} ${max === 1 ? "photo" : "photos"}`, true);
+      sync();
+    };
+    const tile = (x, n) => {
+      const p = x.j.params, vid = isVideo(x.out), what = plainPrompt(p) || kindLabel(x.j.kind);
+      return h("div", { class: `g-tile${x.j.kind === "remove_background" ? " cutout" : ""}`, role: "option", "aria-selected": "false", "data-n": n, title: what,
+        "aria-label": [what, vid && "video", x.j.outputs.length > 1 && `${x.i + 1} of ${x.j.outputs.length}`].filter(Boolean).join(", "), onclick: () => choose(x) },
+      vid ? h("img", { src: `/api/jobs/${x.j.id}/poster?index=${x.i}`, loading: "lazy", alt: "" }) : media(x.out),
+      h("span", { class: "g-ck", "aria-hidden": "true", html: CHECK_ICON }),
+      vid && h("span", { class: "g-br" }, h("span", { class: "g-pill" }, "Video")),
+      h("span", { class: "g-cap", "aria-hidden": "true" }, h("b", {}, what), h("small", {}, fmt.date(x.j.finished || x.j.created))));
+    };
+    let shown = 0;
+    const more = () => { // a page at a time, as the list scrolls
+      if (shown >= files.length) return;
+      grid.append(...files.slice(shown, shown + PAGE).map((x, k) => tile(x, shown + k)));
+      shown = Math.min(files.length, shown + PAGE);
+      rovingFocus(grid, ".g-tile");
+      sync();
+    };
+    const body = h("div", { class: "gpick-body", onscroll: () => body.scrollTop + body.clientHeight > body.scrollHeight - 400 && more() });
+    grid.addEventListener("focusin", (e) => e.target.dataset.n >= shown - 12 && more()); // arrows near the end bring the next page
+    dlg.append(
+      h("div", { class: "gpick-head" }, h("h2", { id: "gpick-title" }, "Pick from Gallery"),
+        h("small", {}, `${video ? "Pictures and videos" : "Pictures"}, newest first${many ? ` · up to ${max}` : ""}`), closeEsc(() => end([]))),
+      body,
+      h("div", { class: "sheet-acts" }, h("small", { class: "gpick-keys", "aria-hidden": "true" }, many ? "← → ↑ ↓ move · ↩ select · esc close" : "← → ↑ ↓ move · ↩ pick · esc close"),
+        button("secondary", "Cancel", { onClick: () => end([]) }), add));
+    if (files.length) { body.append(grid); more(); }
+    else body.append(emptyState({ icon: "image", title: "Nothing in the Gallery yet", text: `${video ? "Pictures and videos" : "Pictures"} you make land in the Gallery; pick one here once there is one.` }));
+    dlg.addEventListener("cancel", (e) => { e.preventDefault(); end([]); }); // esc
+    dlg.addEventListener("keydown", (e) => { if (many && e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); use(picked); } }, true); // before the grid's ↩ toggles a tile
+    document.body.append(dlg);
+    dlg.showModal();
+    (grid.querySelector(".g-tile") || dlg.querySelector(".close-esc")).focus();
+  });
+}
+const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 
 // Labelled range slider bound to obj[key].
 export function slider(label, obj, key, { min, max, step = 1, fmt = (v) => v }) {

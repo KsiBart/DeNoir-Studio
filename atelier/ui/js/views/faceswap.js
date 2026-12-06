@@ -1,6 +1,6 @@
 import { api, jobsOf, state, subscribe } from "../store.js";
-import { button, fmt, icon, kindLabel, makeRow, missingModel, modelName, stopButton, timeLeft, waitingIndex } from "../kit.js";
-import { duration, h, isVideo, lightbox, mediaUrl, pct, toast } from "../ui.js";
+import { button, fmt, icon, kindLabel, makeRow, missingModel, modelName, openMenu, stopButton, timeLeft, waitingIndex } from "../kit.js";
+import { duration, h, hasGallery, isVideo, lightbox, mediaUrl, pct, pickFromGallery, toast } from "../ui.js";
 import { openQueue } from "./queue.js";
 import { ago, generate, modelPicker, restore, studio } from "./studio.js";
 
@@ -88,9 +88,19 @@ function pickCard({ label, key, accept, empty }) {
   if (im) im.addEventListener("load", () => { const m = name.querySelector("small"); if (m) m.textContent = `Photo · ${im.naturalWidth}×${im.naturalHeight}`; }, { once: true });
   const c = n && checks.get(n), said = n && verdict(key, n);
   if (key === "target" && c?.box && c.faces > 0 && thumb.firstChild?.tagName === "IMG") thumb.append(faceBox(thumb.firstChild, c.box));
+  // a result instead of a file (the target may be one of your videos too): "Gallery…" while empty, in Change's menu after
+  const video = key === "target", fromGallery = hasGallery(video) && (async () => {
+    const [g] = await pickFromGallery({ video });
+    if (g) { names[g] = { label: "From the Gallery" }; form[key] = g; build(); }
+  });
+  const gallery = !n && fromGallery && h("button", { type: "button", class: "fs-link", "data-k": `${key}-gallery`, "aria-haspopup": "dialog",
+    "aria-label": `Pick the ${label.toLowerCase()} from the Gallery`, onclick: fromGallery }, "Gallery…");
+  if (gallery) name.replaceChildren(); // the empty card says it; "Nothing chosen" would only be cut short beside Gallery…
+  const change = n && h("button", { type: "button", class: "fs-link", "data-k": `${key}-change`, "aria-label": `Change the ${label.toLowerCase()}`, "aria-haspopup": fromGallery ? "menu" : null,
+    onclick: () => (fromGallery ? openMenu(change, [{ label: "Choose a file…", run: choose }, { label: "Pick from Gallery…", run: fromGallery }]) : choose()) }, "Change");
   const card = h("div", { class: "fs-card", "data-card": key },
     h("div", { class: "fs-label" }, label), input, thumb,
-    h("div", { class: "fs-foot" }, name, n && h("button", { type: "button", class: "fs-link", "data-k": `${key}-change`, "aria-label": `Change the ${label.toLowerCase()}`, onclick: choose }, "Change")),
+    h("div", { class: "fs-foot" }, name, gallery, change),
     said && h("div", { class: `fs-chk ${said[0]}`, role: "status" }, h("i", { "aria-hidden": "true" }), said[1]));
   if (said?.[0] === "err") card.classList.add("bad");
   card.ondragover = (e) => (e.preventDefault(), card.classList.add("over"));

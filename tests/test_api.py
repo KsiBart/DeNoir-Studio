@@ -709,6 +709,15 @@ def test_a_result_becomes_an_input_for_another_job():
     wait(video.json()["id"])
 
 
+def test_a_video_result_becomes_an_upload_too():
+    # Pick from Gallery: Face Swap's target may be one of your videos; /use copies it as it is, never a path from the client
+    job = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "a", "fake_mp4": True}}).json()["id"])
+    name = client.post(f"/api/jobs/{job['id']}/use?index=0").json()["name"]
+    assert name.endswith(".mp4") and (config.UPLOADS / name).read_bytes() == (config.OUTPUTS / job["outputs"][0]).read_bytes()
+    assert client.post("/api/jobs/nope/use").status_code == 404
+    assert client.post(f"/api/jobs/{job['id']}/use?index=-1").status_code == 404
+
+
 def test_upscale_a_result():
     src = wait(client.post("/api/jobs", json={"kind": "image", "model": "qwen-image-2.1", "params": {"prompt": "small"}}).json()["id"])
     name = client.post(f"/api/jobs/{src['id']}/use").json()["name"]

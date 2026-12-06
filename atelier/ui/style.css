@@ -1158,6 +1158,20 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, .45); }
 .sheet h2 { margin: 0 0 6px; font-size: 16px; line-height: 22px; }
 .sheet p { margin: 0 0 18px; color: var(--muted); }
 .sheet-acts { display: flex; justify-content: flex-end; gap: 8px; }
+/* Pick from Gallery: the Gallery's tiles in a sheet, over any photo slot (and over the New avatar sheet) */
+dialog.sheet.gpick { width: min(820px, 92vw); padding: 16px 18px 14px; }
+.gpick-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.gpick-head h2 { margin: 0; }
+.gpick-head small { flex: 1; color: var(--muted); font-size: 12.5px; }
+.gpick-head .close-esc { align-self: center; }
+.gpick-body { height: min(520px, 62vh); overflow-y: auto; margin: 0 -18px; padding: 4px 18px 12px; }
+.gpick .g-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.gpick .g-tile:hover .g-cap, .gpick .g-tile:focus-visible .g-cap { opacity: 1; }
+.gpick .g-tile:hover .g-br, .gpick .g-tile:focus-visible .g-br { opacity: 0; }
+.gpick .empty-state { height: 100%; }
+.gpick .sheet-acts { align-items: center; padding-top: 12px; border-top: 1px solid var(--border); margin: 0 -18px; padding-inline: 18px; }
+.gpick-keys { flex: 1; color: var(--muted); font-size: 12px; }
+.gpick.busy .gpick-body { opacity: .6; pointer-events: none; }
 
 /* Round 2 (R2 rules): disabled reasons in words, switch rows, ✓ Saved, the face-lock line, Close esc, kept / favourite */
 .menu-item.has-why { align-items: flex-start; }

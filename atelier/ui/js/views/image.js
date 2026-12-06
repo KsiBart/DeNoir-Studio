@@ -2,7 +2,7 @@
 // as segmented controls like Video's, and one "Start from a photo" well: Edit it (an instruction, the rest stays) or
 // Redraw it (image to image, "How much changes"). Refine in Image lands in that well, visible.
 import { api, jobsOf, state, subscribe, teamOf } from "../store.js";
-import { dropZone, h, slider, toast } from "../ui.js";
+import { chooseLine, dropZone, h, slider, toast } from "../ui.js";
 import { button, icon, makeRow, missingModel, rovingFocus } from "../kit.js";
 import { aspectOf, avatarPicker, fit, generate, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withPeople, withStyle } from "./studio.js";
 import { enhancer } from "./enhance.js";
@@ -115,7 +115,7 @@ export function imageView() {
           h("button", { type: "button", title: x.label, "aria-label": `Use the example ${x.label}`, onclick: async () => {
             try { setPhoto((await api.useSample(x.file)).name); } catch (e) { toast(e.message, true); }
           } }, h("img", { src: `assets/samples/${x.file}`, alt: "", loading: "lazy" })))));
-      side = [h("span", {}, "Drop a photo or ", h("button", { type: "button", class: "link-btn", onclick: () => zone.click() }, "Choose…")),
+      side = [chooseLine("Drop a photo", () => zone.click(), ([n]) => setPhoto(n)),
         h("small", {}, av ? `${teamNames(form.avatars)} go into it; the place and anyone in it stay` : "Edit it, or redraw it in your prompt's style"), examples];
     } else if (av) side = [h("small", {}, `Puts ${teamNames(form.avatars)} into this photo; the place and anyone in it stay.`)];
     else side = [seg("Photo", [["edit", "Edit it"], ["redraw", "Redraw it"]], redraw ? "redraw" : "edit", setMode),

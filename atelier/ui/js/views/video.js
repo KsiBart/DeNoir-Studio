@@ -1,4 +1,4 @@
-import { dropZone, h, toast } from "../ui.js";
+import { chooseLine, dropZone, h, toast } from "../ui.js";
 import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withChips, withPeople } from "./studio.js";
 import { api, jobsOf, setting, state, subscribe, teamOf } from "../store.js";
 import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, rovingFocus, statusText, stopButton, waitingIndex } from "../kit.js";
@@ -276,7 +276,7 @@ export function videoView() {
             h("button", { type: "button", class: "link-btn", onclick: () => pickImage(null) }, "Remove"))));
     return h("div", { class: "start-slot" }, zone,
       h("div", { class: "start-side" },
-        h("span", {}, form.image ? "Drop another image or " : "Drop an image or ", h("button", { type: "button", class: "link-btn", onclick: () => zone.click() }, "Choose…")),
+        chooseLine(form.image ? "Drop another image" : "Drop an image", () => zone.click(), ([n]) => pickImage(n)),
         examples));
   };
 
