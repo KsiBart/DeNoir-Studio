@@ -6,8 +6,8 @@ macOS runs out of memory: PyTorch's own limit is 1.7x the recommended GPU memory
 
     budget = what this engine holds now + free RAM + reclaimable file cache - RESERVE
 
-RESERVE (10% of RAM, at least 16 GB) always stays with macOS, the display and other apps. Everything else can be
-used: no fixed percentage. The cap never exceeds the GPU's recommended working set (iogpu.wired_limit_mb). If a job
+RESERVE (10% of RAM, at least 16 GB, at most a quarter of RAM) always stays with macOS, the display and other apps.
+Everything else can be used: no fixed percentage. The cap never exceeds the GPU's recommended working set (iogpu.wired_limit_mb). If a job
 needs more than the budget, the engine raises its normal out-of-memory error and the Mac keeps running.
 Lessons from the ComfyUI mps_fixes work (2026-11-09/12).
 
@@ -24,7 +24,13 @@ import psutil
 
 from .. import config
 
-RESERVE = max(16 * 2**30, int(psutil.virtual_memory().total * 0.10))
+def reserve(total: int) -> int:
+    """A quarter of the RAM at most: 16 GB would leave a 24 GB Mac 8 GB, too little for any model even in low-memory
+    mode, while macOS with a browser open runs in about 6 (docs/LOW_MEMORY.md). 64 GB and up: unchanged."""
+    return min(max(16 * 2**30, int(total * 0.10)), total // 4)
+
+
+RESERVE = reserve(psutil.virtual_memory().total)
 MINIMUM = 8 * 2**30  # below this nothing runs anyway; the job will fail cleanly with out-of-memory
 
 
@@ -113,14 +119,55 @@ GB = 2**30
 SWAP_WARN = 8 * GB
 
 
+def _wired_limit() -> int:
+    try:
+        return int(subprocess.run(["sysctl", "-n", "iogpu.wired_limit_mb"], capture_output=True, text=True, timeout=2).stdout or 0) * 2**20
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0
+
+
+WIRED = _wired_limit()  # 0 = macOS's default; read once: the Models screen asks for low_plan every second
+
+
+def usable() -> int:
+    """Bytes one job can hold on this Mac: the GPU's working set (macOS's default is 2/3 of the RAM up to 36 GB, 3/4
+    above; iogpu.wired_limit_mb when the owner raised it), never more than the RAM minus RESERVE."""
+    total = psutil.virtual_memory().total
+    return min(WIRED or int(total * (2 / 3 if total <= 36 * GB else 3 / 4)), total - RESERVE)
+
+
+def full_need(model, megapixels: float = 0) -> float:
+    """GB the full path (all weights on the GPU) takes at its peak: the measured peak plus gb_per_mp above 1 MP."""
+    return model.peak_gb + model.gb_per_mp * max(0.0, megapixels - 1)
+
+
+def low_plan(model, megapixels: float = 0, extra_gb: float = 0) -> str | None:
+    """The low-memory plan a job of `model` runs with (docs/LOW_MEMORY.md), None for the full path. Settings →
+    Low-memory mode Off: never; On: always; Auto: when the full path does not fit this Mac. The plan is the first of
+    model.low_plans (best quality first) that fits, else the smallest. extra_gb: what this kind of job takes above
+    the plan's peak (an image edit: mlx_image.EDIT_EXTRA_GB).
+    shortcut: need() leaves extra_gb out (the queue does not tell edits apart); a small Mac caps the wait below it."""
+    if not model.low_plans or (choice := config.settings()["low_memory"]) == "off":
+        return None
+    room = usable()
+    if choice == "auto" and full_need(model, megapixels) * GB <= room:
+        return None
+    sizes = [(name, peak + extra_gb + per * max(0.0, megapixels - 1)) for name, peak, per in model.low_plans]
+    return next((name for name, gb in sizes if gb * GB <= room), sizes[-1][0])
+
+
 def need(model, megapixels: float = 0) -> int:
     """Bytes a job of `model` needs free before its model loads: its measured peak, plus model.gb_per_mp for each
-    output megapixel above the first (upscale, text to image), rounded up to whole GB and capped at half the RAM minus the reserve.
-    shortcut: peaks were measured on an Ultra in bf16; a smaller Mac (8/4-bit, video CPU offload) needs less,
-    so it waits only for the room a quiet Mac has. Measure peaks per setting to sharpen."""
+    output megapixel above the first (upscale, text to image), or the same for its low-memory plan; rounded up to
+    whole GB and capped at what a quiet Mac has (half the RAM minus the reserve; below 64 GB, the RAM minus twice the
+    reserve, else a 24 GB Mac could never wait for its 13 GB)."""
     total = psutil.virtual_memory().total
-    gb = math.ceil(model.peak_gb + model.gb_per_mp * max(0.0, megapixels - 1))
-    return max(0, min(gb * GB, total // 2 - RESERVE))
+    gb = full_need(model, megapixels)
+    if plan := low_plan(model, megapixels):
+        peak, per = next((p, q) for name, p, q in model.low_plans if name == plan)
+        gb = peak + per * max(0.0, megapixels - 1)
+    cap = total // 2 - RESERVE if total >= 64 * GB else total - 2 * RESERVE
+    return max(0, min(math.ceil(gb) * GB, cap))
 
 
 def _footprint(proc) -> int:

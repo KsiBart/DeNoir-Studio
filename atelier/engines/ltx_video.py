@@ -27,8 +27,8 @@ from huggingface_hub import try_to_load_from_cache
 from PIL import Image
 
 from .. import config, crashlog
-from . import GRID, MEMORY, PREVIEWS, opaque, output_path, read_ahead
-from .memory import cap_torch, empty_torch_cache, free_torch_modules
+from . import GRID, MEMORY, PREVIEWS, opaque, output_path, read_ahead, stream
+from .memory import cap_torch, empty_torch_cache, free_torch_modules, low_plan
 
 # The snapshot folders the pipeline and the upsampler load (others in the repo, like diffusion_decoder, are unused).
 PARTS = ("transformer", "text_encoder", "connectors", "vae", "audio_vae", "vocoder", "duration_head", "latent_upsampler")
@@ -41,9 +41,10 @@ class Engine:
     def __init__(self):
         self._t2v = self._i2v = self._upsample = None
         self._offload = None
+        self._files = None
 
-    def _pipes(self, repo: str, progress):
-        offload = config.settings()["video_cpu_offload"]
+    def _pipes(self, repo: str, progress, low: bool = False):
+        offload = "stream" if low else config.settings()["video_cpu_offload"]
         if self._t2v is None or offload != self._offload:
             self.unload()
             cap_torch()
@@ -54,10 +55,13 @@ class Engine:
             if not isinstance(index, str):
                 raise RuntimeError(f"{repo} is not installed. Install it from the Models screen.")
             snapshot = Path(index).parent
-            read_ahead([f for part in PARTS for f in sorted((snapshot / part).glob("*.safetensors"))], progress)
-            progress(0, "Loading model · preparing the GPU")
-            # `dtype`, not `torch_dtype`: diffusers 0.43 ignores the old name here and loads float32 (2x memory).
-            pipe = LTX2Pipeline.from_pretrained(str(snapshot), dtype=torch.bfloat16, prompt_enhancer=None)
+            if low:
+                pipe = self._streamed(snapshot, progress)
+            else:
+                read_ahead([f for part in PARTS for f in sorted((snapshot / part).glob("*.safetensors"))], progress)
+                progress(0, "Loading model · preparing the GPU")
+                # `dtype`, not `torch_dtype`: diffusers 0.43 ignores the old name here and loads float32 (2x memory).
+                pipe = LTX2Pipeline.from_pretrained(str(snapshot), dtype=torch.bfloat16, prompt_enhancer=None)
             # Metal has no float64; LTX computes its RoPE frequencies in float64 by default. float32 is plenty there.
             for part in (pipe.transformer, pipe.connectors):
                 for module in part.modules():
@@ -68,7 +72,9 @@ class Engine:
             pipe.vae.enable_tiling()
             pipe.vae.use_framewise_decoding = True
             upsampler = LTX2LatentUpsamplerModel.from_pretrained(str(snapshot / "latent_upsampler"), dtype=torch.bfloat16)
-            if offload:  # sub-models visit the GPU only while they run: slower, far less memory
+            if offload == "stream":
+                pass  # _streamed put everything in place
+            elif offload:  # sub-models visit the GPU only while they run: slower, far less memory
                 pipe.enable_model_cpu_offload(device="mps")
             else:
                 pipe.to("mps")
@@ -79,10 +85,42 @@ class Engine:
             self._i2v = LTX2ImageToVideoPipeline.from_pipe(pipe, dtype=torch.bfloat16)
         return self._t2v, self._i2v, self._upsample
 
+    def _streamed(self, snapshot: Path, progress):
+        """Low-memory mode (docs/LOW_MEMORY.md): the text encoder's layers, the connectors and the transformer's blocks
+        (62 of the 66 GB) are read from the drive one block at a time while they run (engines/stream.py); the VAEs,
+        vocoder and the small parts load as usual."""
+        import accelerate
+        import transformers
+        from diffusers import LTX2TextConnectors, LTX2VideoTransformer3DModel  # the class from_pipe checks for
+
+        progress(0, "Loading model · low-memory mode")
+        pipe = LTX2Pipeline.from_pretrained(str(snapshot), dtype=torch.bfloat16, prompt_enhancer=None,
+                                            text_encoder=None, transformer=None, connectors=None)
+        pipe.to("mps")
+        with accelerate.init_empty_weights():  # no memory: the tensors arrive per block from the files
+            te = getattr(transformers, "Gemma4UnifiedForConditionalGeneration")(transformers.AutoConfig.from_pretrained(snapshot / "text_encoder"))
+            tr = LTX2VideoTransformer3DModel.from_config(LTX2VideoTransformer3DModel.load_config(snapshot / "transformer"))
+            co = LTX2TextConnectors.from_config(LTX2TextConnectors.load_config(snapshot / "connectors"))
+        for m in (te, tr, co):
+            m.eval()
+        self._files = files = stream._Files()
+        lm = te.model.language_model  # only the language model runs; the unused vision tower stays empty
+        stream.TorchModel(lm, snapshot / "text_encoder", [(lm.embed_tokens, "embed_tokens.")] +
+                          [(layer, f"layers.{i}.") for i, layer in enumerate(lm.layers)], files,
+                          rename=lambda k: k.removeprefix("model.language_model."))
+        stream.TorchModel(tr, snapshot / "transformer", [(b, f"transformer_blocks.{i}.") for i, b in enumerate(tr.transformer_blocks)], files)
+        stream.TorchModel(co, snapshot / "connectors", [(co.video_text_proj_in, "video_text_proj_in."), (co.audio_text_proj_in, "audio_text_proj_in.")] +
+                          [(b, f"{c}.transformer_blocks.{i}.") for c in ("video_connector", "audio_connector") for i, b in enumerate(getattr(co, c).transformer_blocks)], files)
+        pipe.register_modules(text_encoder=te, transformer=tr, connectors=co)
+        return pipe
+
     def run(self, job, model, progress):
         p, d = job.params, model.defaults
         progress(0, "Loading model")
-        t2v, i2v, upsample = self._pipes(model.repo, progress)
+        low = bool(low_plan(model))
+        if low:
+            job.params["low_memory"] = True  # the gallery and the time estimate tell these runs apart
+        t2v, i2v, upsample = self._pipes(model.repo, progress, low)
         MEMORY["ltx_video"] = torch.mps.current_allocated_memory()
         fast = bool(p.get("fast"))
         seed = int(p.get("seed") if p.get("seed") not in (None, "", -1) else random.randrange(2**31))
@@ -98,6 +136,8 @@ class Engine:
                 torch.mps.synchronize()  # Metal queues work asynchronously: without this the bar races ahead of the GPU
                 done[0] += 1
                 progress(done[0] / total * 0.95, f"{name + ' · ' if name else ''}step {i + 1}/{n}")
+                if low and i + 1 == n:  # the stage's cached buffers go before the decode or the next stage allocates
+                    empty_torch_cache()
                 return kwargs
             return cb
 
@@ -140,6 +180,9 @@ class Engine:
         self._t2v = self._i2v = self._upsample = None
         MEMORY.pop("ltx_video", None)
         free_torch_modules(m for p in pipes for m in p.components.values() if isinstance(m, torch.nn.Module))
+        if getattr(self, "_files", None):  # engines made without __init__ in tests have none
+            self._files.close()
+            self._files = None
         import gc
 
         gc.collect()

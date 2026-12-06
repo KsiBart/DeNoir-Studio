@@ -99,6 +99,7 @@ DEFAULT_SETTINGS = {
     "keep_models_loaded": True,  # keep weights in memory between jobs; off frees memory when switching engines
     "image_precision": "bf16",  # bf16 | 8 | 4 : MLX quantization of the image transformer, smaller = less memory
     "video_cpu_offload": False,  # move idle video sub-models to CPU memory; for Macs under 128 GB
+    "low_memory": "auto",  # auto | on | off: read weights from the drive while a job runs (engines/memory.low_memory)
     "face_swap_execution": "coreml",  # coreml (Neural Engine + GPU) | cpu
     "face_swap_model": "hyperswap_1a_256",
     "parallel_jobs": 1,  # how many jobs may run at once (never two on the same engine); 1 = a strict queue
@@ -121,6 +122,7 @@ DEFAULT_SETTINGS = {
 
 CHOICES = {
     "image_precision": ["bf16", "8", "4"],
+    "low_memory": ["auto", "on", "off"],
     "face_swap_execution": ["coreml", "cpu"],
     "face_swap_model": [
         "hyperswap_1a_256", "hyperswap_1b_256", "hyperswap_1c_256", "inswapper_128", "inswapper_128_fp16",
@@ -151,10 +153,22 @@ def _sysctl(name: str) -> str:
         return ""
 
 
+def _gpu_cores() -> int:
+    import re
+    import subprocess
+
+    try:
+        out = subprocess.run(["ioreg", "-rc", "AGXAccelerator", "-d1"], capture_output=True, text=True, timeout=2).stdout
+        return int(m.group(1)) if (m := re.search(r'"gpu-core-count" = (\d+)', out)) else 0
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+
+
 def _detect_tier() -> dict:
     ram_gb = round(int(_sysctl("hw.memsize") or 0) / 2**30)
     name, _, recommended = next(t for t in TIERS if ram_gb >= t[1])
-    return {"name": name, "chip": _sysctl("machdep.cpu.brand_string") or "Unknown chip", "ram_gb": ram_gb, "recommended": recommended}
+    return {"name": name, "chip": _sysctl("machdep.cpu.brand_string") or "Unknown chip", "ram_gb": ram_gb, "recommended": recommended,
+            "gpu_cores": _gpu_cores()}  # scales the first time estimates (models.estimate)
 
 
 TIER = _detect_tier()

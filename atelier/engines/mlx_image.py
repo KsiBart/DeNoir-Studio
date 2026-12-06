@@ -26,15 +26,16 @@ import numpy as np
 import mlx.core as mx
 from PIL import Image
 from mflux.models.common.config import ModelConfig
+from mflux.models.common.vae.tiling_config import TilingConfig
 from mflux.models.qwen21.latent_creator.qwen_image21_latent_creator import QwenImage21LatentCreator
 from mflux.models.qwen21.variants.edit.qwen_image_21_edit import QwenImage21Edit
 from mflux.models.qwen21.variants.txt2img.qwen_image_21 import QwenImage21
 from mflux.utils.exif_orientation import open_oriented
 
 from .. import config, crashlog
-from . import GRID, PREVIEWS, outpaint, output_path, read_ahead
+from . import GRID, PREVIEWS, outpaint, output_path, read_ahead, stream
 from ..models import BY_ID
-from .memory import GB, cap_mlx, release_mlx
+from .memory import GB, cap_mlx, low_plan, release_mlx
 
 CONFIGS = {
     "qwen-image-2.1": ModelConfig.qwen_image_21,
@@ -88,30 +89,52 @@ class _Progress:
         self.report((self.index + done) / self.count, f"{self.label} · step {time_steps.n + 1}/{time_steps.total}")
 
 
+LOW_CACHE_GB = 1  # low-memory mode: the cache counts against a small Mac's memory; 1 GB kept the speed (2026-12-06)
+EDIT_EXTRA_GB = 3  # an edit in low-memory mode peaked 2.7 GB above text to image (q8 16.3 GB, streamed 9.0; 2026-12-06)
+
+
 class Engine:
     def __init__(self):
         self._models: dict[tuple, QwenImage21] = {}
+        self._plan = None  # low-memory plan of the job being run (memory.low_plan): None, "q8" or "stream"
+        self._files = None  # open weight files of a streamed model
 
     def _model(self, model_id: str, progress, edit: bool = False) -> QwenImage21 | QwenImage21Edit:
-        precision = config.settings()["image_precision"]
-        key = (model_id, precision, edit)
+        precision, plan = config.settings()["image_precision"], self._plan
+        key = (model_id, precision, edit, plan)
         cap_mlx()  # before loading and before every job: never take the memory macOS needs (engines/memory.py)
         if key not in self._models:
             # a precision or mode change replaces the loaded copy: the edit pipeline holds its own copy of the same
             # weights (plus the vision tower), and two copies would double the memory
-            self._models.clear()
-            release_mlx()
+            self.unload()
             quantize = None if precision == "bf16" else int(precision)
             snapshot = _snapshot(BY_ID[model_id].repo)
-            if snapshot:
+            if snapshot and not plan:  # low-memory mode reads only what each step needs, when it needs it
                 read_ahead(sorted(snapshot.rglob("*.safetensors")), progress)
-            self._models[key] = (QwenImage21Edit if edit else QwenImage21)(quantize=quantize, model_config=CONFIGS[model_id]())
+            # low-memory mode quantizes below itself: mflux's edit pipeline would quantize the (streamed) text encoder too
+            qwen = (QwenImage21Edit if edit else QwenImage21)(quantize=None if plan else quantize, model_config=CONFIGS[model_id]())
+            if plan:
+                if not snapshot:
+                    raise RuntimeError(f"{BY_ID[model_id].name} is not installed. Install it from the Models screen.")
+                self._files = stream._Files()
+                stream.mlx_text_encoder(qwen.text_encoder, snapshot, self._files)  # 14 GB -> one layer at a time
+                if plan == "stream":  # read as stored (bf16): the full image, 44 dB (the tiled decode)
+                    stream.mlx_transformer(qwen.transformer, snapshot, self._files)
+                else:  # 8-bit unless 4-bit was chosen: 37 dB from the full image; 4-bit draws another picture
+                    _quantize(qwen, 4 if precision == "4" else 8, progress)
+                qwen.tiling_config = TilingConfig()  # the 1 MP decode took ~7 GB more in one piece
+            self._models[key] = qwen
         return self._models[key]
 
     def run(self, job, model, progress):
-        previous = mx.set_cache_limit(CACHE_GB * GB)
+        p, edit = job.params, job.params.get("edit_image") or job.params.get("extend") or "_refs" in job.params
+        mp = 0 if edit else _snap(p.get("width", 1024)) * _snap(p.get("height", 1024)) / 1e6  # as engines.output_megapixels
+        self._plan = low_plan(model, mp, EDIT_EXTRA_GB if edit else 0)
+        if self._plan:
+            job.params["low_memory"] = True  # the gallery and the time estimate tell these runs apart
+        previous = mx.set_cache_limit((LOW_CACHE_GB if self._plan else CACHE_GB) * GB)
         try:
-            if job.params.get("edit_image") or job.params.get("extend") or "_refs" in job.params:
+            if edit:
                 return self._edit(job, model, progress)
             return self._generate(job, model, progress)
         finally:  # a job's freed working buffers stay in MLX's cache otherwise (~60 GB after an edit), under the next job
@@ -229,7 +252,24 @@ class Engine:
 
     def unload(self):
         self._models.clear()
+        if getattr(self, "_files", None):  # engines made without __init__ in tests have none
+            self._files.close()
+            self._files = None
         release_mlx()
+
+
+def _quantize(qwen, bits: int, progress) -> None:
+    """The transformer in `bits`, quantized now one block at a time: left lazy, the first step quantized all of it at
+    once (the bf16 copy and the quantized one together) and, under a small Mac's memory limit, took 4x longer."""
+    from mlx import nn
+
+    nn.quantize(qwen.transformer, bits=bits)  # the layers mflux quantizes (all Linear), group size 64 as mflux
+    blocks = qwen.transformer.transformer_blocks
+    for i, block in enumerate(blocks):
+        mx.eval(block.parameters())
+        progress(0, f"Loading model · {bits}-bit {round(100 * (i + 1) / len(blocks))}%")
+    mx.eval(qwen.transformer.parameters())
+    qwen.bits = bits  # recorded in the image's metadata, as mflux does
 
 
 EDIT_RESOLUTION = 1024  # pixel budget of an edit (output ~1 MP); the size mflux validated the edit pipeline at
