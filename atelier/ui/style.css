@@ -462,7 +462,7 @@ nav a.active svg { color: var(--accent); }
 nav a:focus-visible, .mini-monitor a:focus-visible, .mm-waiting:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .mm-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 11px; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 7px; }
 .mm-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.mm-top { min-width: 0; color: var(--text) !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-top { min-width: 0; color: var(--text) !important; } /* wraps to a second line rather than cutting the status */
 .mm-top b { font-size: 13px; font-weight: 650; }
 .mm-time { font-variant-numeric: tabular-nums; color: var(--muted); flex: none; }
 .mm-card .bar { height: 6px; background: var(--border); }

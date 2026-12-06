@@ -125,7 +125,7 @@ function progressCard(job, { others }) {
   return h("div", { class: "progress-card vcard", role: "status" },
     h("div", { class: "vcard-head" },
       h("div", {},
-        h("h3", {}, clipOf(job) ? `Making your video · clip ${clipOf(job)[1]} of ${clipOf(job)[2]}` : "Making your video"),
+        h("h3", {}, statusText(job).split(" · ").slice(0, clipOf(job) ? 2 : 1).join(" · ")), // "Video · clip 2 of 4": the status line's words (the steps are below)
         h("p", {}, [elapsed >= 1 && `${clock(elapsed)} so far`, left != null && `${about(left)} left`].filter(Boolean).join(" · ") || "Starting")),
       others > 0 && queue(`${others} waiting ›`), stop),
     h("ol", { class: "vsteps" }, rows),
@@ -153,7 +153,7 @@ function slimLine(job) {
   const text = plainPrompt(job.params), short = text.length > 34 ? `${text.slice(0, 32).trimEnd()}…` : text;
   const left = leftOf(job);
   const sep = "\u00a0· "; // a no-break space before the dot: when the line wraps, the "·" stays at the end of the line above
-  const head = n ? `Next video${sep}Waiting #${n}` : load ? `Loading ${modelName(job.model)}` : clipOf(job) ? `Making a video${sep}clip ${clipOf(job)[1]} of ${clipOf(job)[2]}` : "Making a video";
+  const head = n ? `Video${sep}Waiting #${n}` : load ? `Loading ${modelName(job.model)}` : clipOf(job) ? `Video${sep}clip ${clipOf(job)[1]} of ${clipOf(job)[2]}` : "Video";
   const tail = n ? startsAfter(job) : load ? "" : [`${Math.round((job.progress || 0) * 100)}%`, left != null && `${about(left)} left`].filter(Boolean).join(sep);
   return h("div", { class: "vline", role: "status" },
     h("span", { class: "vline-n", "aria-hidden": "true" }, n ? `#${n}` : icon("video")),

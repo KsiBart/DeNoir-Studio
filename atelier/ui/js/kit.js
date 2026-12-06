@@ -20,7 +20,8 @@
 //   resultToolbar(job, actions) -> <div>    caption (prompt · model · size · time), secondary buttons, ⋯, Download far right.
 //       actions {index, buttons: [element | {label, run, title, icon}], more: items, trash: run, after: [elements], caption,
 //       inline}: caption [first, ...rest], strings or elements; inline puts it in the row, right before Download
-//   statusText(job) / statusLine(job)       "Image 1 of 3 · step 14 of 30 · ~50 s left" (string / <span class="status-line">)
+//   statusText(job) / statusLine(job)       "Image 1 of 3 · step 14 of 30 · ~50 s left" (string / <span class="status-line">);
+//       a long video "Video · clip 2 of 4 · Draft · step 3 of 8 · ~3 min left", waiting "Image · Waiting #2"; statusHead(job) without step and time
 //   timeLeft(job)                            "~50 s left" from the progress so far, or ""
 //   pill(state | job, opts) -> <span>       running / queued (opts.n, or the job's own place: "Waiting #2") / done / cancelled
 //       ("Stopped") / error ("Didn't finish"); any other word with opts.tone "ok" | "warn" | "err" | "run" | "neutral", opts.title.
@@ -258,14 +259,15 @@ export function timeLeft(job) {
 }
 
 export function statusText(job) {
-  const s = job.stage || "", count = job.params?.count || 1;
-  if (job.state === "queued") return `${kindLabel(job.kind)} · waiting`;
+  const clip = /^Clip (\d+) of (\d+)(?: · )?/.exec(job.stage || ""); // a long video: "Clip 2 of 4 · Draft · step 3/8"
+  const s = (job.stage || "").slice(clip?.[0].length || 0), count = job.params?.count || 1;
+  if (job.state === "queued") return `${kindLabel(job.kind)} · Waiting #${waitingIndex(job)}`;
   if (job.state !== "running") return `${kindLabel(job.kind)} · ${pillWord(job)}`;
   const nth = /(?:Image|Edit) (\d+)(?:\/| of )(\d+)/.exec(s);
   let head = kindLabel(job.kind);
   if (nth) head += ` ${nth[1]} of ${nth[2]}`;
   else if (count > 1) head += ` ${Math.min(job.outputs.length + 1, count)} of ${count}`;
-  const parts = [head];
+  const parts = clip ? [head, `clip ${clip[1]} of ${clip[2]}`] : [head]; // its time left is for the whole video
   const step = /step (\d+)\s*\/\s*(\d+)/.exec(s);
   if (step) {
     const name = /^(.*?) · step/.exec(s)?.[1];
@@ -277,6 +279,8 @@ export function statusText(job) {
   if (left) parts.push(left);
   return parts.join(" · ");
 }
+// The sidebar's short form: no step, video phase or time left ("Avatar · Portrait 1 of 3", "Video · clip 2 of 4")
+export const statusHead = (job) => statusText(job).split(" · ").filter((x) => !/^step \d|left$|GB$|^(?:Draft|Upscaling|Refine|One pass)\b/.test(x)).join(" · ");
 export const statusLine = (job) => h("span", { class: "status-line", title: job.stage || null }, statusText(job));
 
 const PILLS = { running: ["Running", "run"], queued: ["Waiting", "neutral"], waiting: ["Waiting", "neutral"], done: ["Done", "ok"],
