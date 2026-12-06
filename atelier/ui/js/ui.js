@@ -74,12 +74,13 @@ export function deleteButton(job, { index = 0, label = "", cls = "dl del", onDon
 
 export const duration = (job) => jobTime(job); // "18 s", "1 min 42 s" (kit fmt.duration)
 
-export function media(path, { controls = false, autoplay = false } = {}) {
+// A video never plays or loops by itself (owner, 2026-12-06): the person starts it with the controls.
+export function media(path, { controls = false, large = false } = {}) {
   const src = mediaUrl(path);
   return isVideo(path)
-    ? h("video", { src: autoplay ? src : `${src}#t=0.1`, controls, autoplay, loop: autoplay, muted: !controls, playsinline: true, preload: "metadata" }) // #t: WebKit draws no frame for a paused thumbnail otherwise
+    ? h("video", { src: `${src}#t=0.1`, controls, muted: !controls, playsinline: true, preload: "metadata" }) // #t: WebKit draws no frame for a paused video otherwise
     // The big view gets its own URL: WebKit otherwise reuses a thumbnail's small decode and shows the image at thumbnail size.
-    : h("img", autoplay ? { src: `${src}?view`, alt: "" } : { src, loading: "lazy", alt: "" });
+    : h("img", large ? { src: `${src}?view`, alt: "" } : { src, loading: "lazy", alt: "" });
 }
 
 // Drop zone that uploads the chosen file and calls onChange(storedName | null).
@@ -95,7 +96,7 @@ export function dropZone({ label, accept = "image/*", hint = "", value = null, o
     if (name) {
       const url = localUrl || `/uploads/${name}`;
       zone.append(
-        isVideo(name) ? h("video", { src: url, muted: true, autoplay: true, loop: true }) : h("img", { src: url }),
+        isVideo(name) ? h("video", { src: `${url}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }) : h("img", { src: url }),
         h("button", { class: "clear", title: "Remove", onclick: (e) => { e.stopPropagation(); render(null); onChange(null); } }, "×"),
       );
     } else zone.append(h("div", {}, label, h("small", {}, hint || "Drop a file or click to choose")));
@@ -313,7 +314,7 @@ export function lightbox(job, { onReuse, index = 0, back = document.activeElemen
   const box = h("div", { class: `lightbox${job.kind === "remove_background" ? " cutout" : ""}${strip ? " walk" : ""}`, role: "dialog", "aria-modal": "true", "aria-label": "Result",
     onclick: (e) => { if (e.target === box) close(); } },
     h("div", { class: "media", onclick: (e) => { if (e.target.classList.contains("media")) close(); } },
-      path ? media(path, { controls: true, autoplay: true }) : h("p", {}, job.error || "No output"),
+      path ? media(path, { controls: true, large: true }) : h("p", {}, job.error || "No output"),
       closeEsc(() => close(), { cls: "lb-close" }),
       where, favBtn, arrows, strip),
     h("aside", {},

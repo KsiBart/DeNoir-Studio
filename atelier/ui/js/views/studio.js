@@ -238,7 +238,7 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
       const key = `${sel.id}/${at}/${sel.outputs[at]}`;
       if (shown?.key !== key) {
         const vid = look.player && isVideo(sel.outputs[at]);
-        const m = media(sel.outputs[at], { controls: !vid, autoplay: true });
+        const m = media(sel.outputs[at], { controls: !vid, large: true });
         m.classList.add("result");
         if (sel.kind === "remove_background") m.classList.add("cutout");
         m.ondblclick = () => lightbox(sel, { onReuse, index: at });

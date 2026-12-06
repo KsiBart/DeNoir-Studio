@@ -73,7 +73,7 @@ function pickCard({ label, key, accept, empty }) {
   const thumb = h("button", { type: "button", class: "fs-thumb", "data-k": `${key}-pick`, "aria-label": `${form[key] ? "Change" : "Choose"} the ${label.toLowerCase()}`, onclick: choose });
   const name = h("span", { class: "fs-name" });
   const show = (url, video, text, meta) => {
-    thumb.replaceChildren(video ? h("video", { src: url, muted: true, autoplay: true, loop: true, playsinline: true }) : h("img", { src: url, alt: "" }));
+    thumb.replaceChildren(video ? h("video", { src: `${url}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }) : h("img", { src: url, alt: "" }));
     name.replaceChildren(text, meta ? h("small", {}, meta) : "");
     name.title = text; // a long file name is cut short beside Change
   };

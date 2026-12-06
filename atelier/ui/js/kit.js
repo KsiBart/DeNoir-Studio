@@ -472,8 +472,6 @@ export function player(video) {
   seek.onchange = () => { dragging = false; };
   for (const ev of ["play", "pause", "timeupdate", "loadedmetadata", "volumechange", "seeked"]) video.addEventListener(ev, show);
   video.addEventListener("click", toggle);
-  // a window that has not been clicked yet may not start sound on its own: start muted rather than not at all
-  if (video.autoplay) video.play?.()?.catch?.(() => { video.muted = true; video.play().catch(() => {}); });
   wrap.append(video, bar);
   show();
   return wrap;
