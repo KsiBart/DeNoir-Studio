@@ -1726,3 +1726,174 @@ def test_upscaling_a_transparent_picture_keeps_its_transparency(monkeypatch):
     out = mlx_upscale.Engine().run(job, models.BY_ID["seedvr2-7b"], lambda f, s="": None)[0]
     with Image.open(out) as im:
         assert im.mode == "RGBA" and im.size == (80, 60) and im.getpixel((2, 2))[3] == 0 and im.getpixel((40, 30))[3] == 255
+
+
+# ---- long video: joined clips (long_video.py) -------------------------------------------------------------------
+def write_clip(path, frames, fps=24, sr=16000, colour=(20, 20, 200), hz=440.0):
+    """A small MP4 with a tone, `frames` long: what LTX's engine writes, in miniature."""
+    from fractions import Fraction
+
+    import av
+    import numpy as np
+
+    with av.open(str(path), "w") as c:
+        vs = c.add_stream("libx264", rate=fps)
+        vs.width, vs.height, vs.pix_fmt = 64, 48, "yuv420p"
+        aus = c.add_stream("aac", rate=sr)
+        aus.layout, aus.codec_context.time_base = "stereo", Fraction(1, sr)
+        for i in range(frames):
+            for p in vs.encode(av.VideoFrame.from_ndarray(np.full((48, 64, 3), colour, np.uint8), format="rgb24")):
+                c.mux(p)
+        for p in vs.encode():
+            c.mux(p)
+        t = np.arange(round((frames - 1) / fps * sr) + sr // 100) / sr  # as LTX: the clip's length and ~10 ms
+        tone = (0.3 * np.sin(2 * np.pi * hz * t) * 32767).astype(np.int16)
+        f = av.AudioFrame.from_ndarray(np.repeat(tone, 2).reshape(1, -1), format="s16", layout="stereo")
+        f.sample_rate, f.pts, f.time_base = sr, 0, Fraction(1, sr)
+        for r in av.AudioResampler(format="fltp", layout="stereo", rate=sr).resample(f):
+            for p in aus.encode(r):
+                c.mux(p)
+        for p in aus.encode():
+            c.mux(p)
+
+
+def long_clip_engine(calls, fail_at=None, slow=0.0):
+    """FakeEngine.run for long videos: records each clip's params, writes a real clip and its last frame."""
+    from PIL import Image
+
+    def run(self, job, model, progress):
+        if not job.params.get("last_frame"):
+            return orig_run(self, job, model, progress)
+        calls.append(dict(job.params))
+        if len(calls) == fail_at:
+            raise RuntimeError("The decoder broke.")
+        for i in range(5):
+            progress((i + 1) / 5, f"Draft · step {i + 1}/5")
+            time.sleep(slow)
+        out = engines.output_path(job, "mp4")
+        write_clip(out, job.params["frames"], job.params.get("fps", 24), colour=(40 * len(calls), 20, 200))
+        last = engines.output_path(job, "png", 1)
+        Image.new("RGB", (64, 48), (len(calls), 0, 0)).save(last)
+        return [out, last]
+    return run
+
+
+orig_run = FakeEngine.run
+
+
+def video_length(path):
+    import av
+
+    with av.open(str(path)) as c:
+        frames = sum(1 for _ in c.decode(video=0))
+    with av.open(str(path)) as c:
+        samples = sum(f.samples for f in c.decode(audio=0))
+        rate = c.streams.audio[0].rate
+    return frames, samples / rate
+
+
+def test_a_long_video_is_planned_as_equal_clips():
+    from atelier import long_video
+
+    assert long_video.plan(121, 24, 10) == [121] and long_video.plan(241, 24, 10) == [241]
+    assert long_video.plan(60 * 24 + 1, 24, 10) == [241] * 6 and long_video.plan(90 * 24 + 1, 24, 10) == [241] * 9
+    assert long_video.plan(45 * 24 + 1, 24, 10) == [217] * 5 and long_video.plan(30 * 24 + 1, 24, 10) == [241] * 3
+    for seconds in (15, 20, 30, 45, 60, 90):
+        clips = long_video.plan(seconds * 24 + 1, 24, 10)
+        assert all((f - 1) % 8 == 0 and f <= 241 for f in clips)
+        assert abs((sum(f - 1 for f in clips) + 1) / 24 - seconds) < 0.5  # the length asked, within half a second
+
+
+def test_clips_join_without_a_gap_or_a_click(tmp_path):
+    import av
+    import numpy as np
+    from atelier import long_video
+
+    parts = []
+    for i in range(3):
+        parts.append(tmp_path / f"p{i}.mp4")
+        write_clip(parts[-1], 49, hz=440.0 * (i + 1))
+    out = tmp_path / "joined.mp4"
+    long_video.join(parts, out, 24)
+    frames, seconds = video_length(out)
+    assert frames == 49 + 48 + 48  # each later clip's first frame is the previous clip's last
+    assert abs(seconds - frames / 24) < 0.01  # the sound is as long as the picture
+    with av.open(str(out)) as c:
+        pcm = np.concatenate([f.to_ndarray()[0] for f in c.decode(audio=0)])
+    for k in (1, 2):  # around each join (2 s per clip): no drop-out and no jump
+        at = k * 32000
+        near = pcm[at - 1600:at + 1600]
+        assert np.abs(np.diff(near)).max() < 0.25
+        assert min(np.sqrt(np.mean(near[j:j + 80] ** 2)) for j in range(0, len(near) - 80, 40)) > 0.1
+
+
+def test_the_sound_of_each_clip_starts_with_its_picture():
+    import numpy as np
+    from atelier import long_video
+
+    one = lambda n, v: np.full((2, n), v, np.float32)  # noqa: E731
+    out = long_video.mix([one(110, 0.1), one(110, 0.2)], [0, 100], 200, 100, 10)  # 10 % overlap: crossfaded there
+    assert out.shape == (2, 200) and out[0, 50] == np.float32(0.1) and out[0, 150] == np.float32(0.2) and 0.1 <= out[0, 105] <= 0.25
+    out = long_video.mix([one(90, 0.1), one(110, 0.2)], [0, 100], 200, 100, 10)  # a gap: starts 1 sample before the end
+    assert np.all(out[0, :199] > 0.05)  # never silent in between; the end pads to the picture's length
+
+
+def test_a_long_video_is_one_job_of_joined_clips():
+    calls = []
+    FakeEngine.run = long_clip_engine(calls)
+    try:
+        job = client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "waves", "frames": 25 * 24 + 1, "fps": 24, "width": 64, "height": 64}}).json()
+        stages = set()
+        while (j := next(x for x in client.get("/api/jobs").json() if x["id"] == job["id"]))["state"] in ("queued", "running"):
+            stages.add(j["stage"].split(" · ")[0])
+            time.sleep(0.01)
+    finally:
+        FakeEngine.run = orig_run
+    assert j["state"] == "done", j["error"]
+    assert len(calls) == 3 and j["params"]["segments"] == 3 and len(j["outputs"]) == 1
+    assert {"Clip 1 of 3", "Clip 2 of 3", "Clip 3 of 3"} <= stages
+    assert len({c["seed"] for c in calls}) == 1 and j["params"]["seed"] == calls[0]["seed"]  # one seed: the scene keeps its look
+    assert "image" not in calls[0] and calls[1]["image"] != calls[2]["image"]  # each clip starts from the last frame before it
+    assert (config.UPLOADS / calls[2]["image"]).exists() and all(c["prompt"] == "waves" for c in calls)
+    frames, seconds = video_length(config.OUTPUTS / j["outputs"][0])
+    assert frames == sum(c["frames"] for c in calls) - 2 and abs(seconds - 25) < 0.5
+    assert not list((config.OUTPUTS / Path(j["outputs"][0]).parent).glob(".*.part*"))  # the clips are gone, the video stays
+    assert j["params"]["frames"] == 25 * 24 + 1 and "long_note" not in j["params"]
+
+
+def test_a_failed_clip_keeps_the_ones_before_it():
+    calls = []
+    FakeEngine.run = long_clip_engine(calls, fail_at=3)
+    try:
+        j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 30 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
+        assert j["state"] == "done" and len(j["outputs"]) == 1
+        assert j["params"]["long_note"].startswith("Clip 3 of 3 failed (The decoder broke.)") and "first 20 s" in j["params"]["long_note"]
+        assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 241 + 240
+        calls.clear()
+        FakeEngine.run = long_clip_engine(calls, fail_at=1)
+        j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 30 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
+        assert j["state"] == "error" and not j["outputs"]  # nothing finished: an ordinary failure
+    finally:
+        FakeEngine.run = orig_run
+
+
+def test_stop_keeps_the_finished_clips():
+    calls = []
+    FakeEngine.run = long_clip_engine(calls, slow=0.05)
+    try:
+        job = client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 30 * 24 + 1, "width": 64, "height": 64}}).json()
+        wait(job["id"], states=("running",))
+        while not next(x for x in client.get("/api/jobs").json() if x["id"] == job["id"])["stage"].startswith("Clip 2"):
+            time.sleep(0.01)
+        client.post(f"/api/jobs/{job['id']}/cancel")
+        j = wait(job["id"])
+    finally:
+        FakeEngine.run = orig_run
+    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped during clip 2 of 3: kept the first 10 s"
+    assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 241
+
+
+def test_video_length_is_checked():
+    for frames, fps in ((90 * 24 + 2, 24), (8, 24), (121.5, 24), (121, 4), ("121", 24)):
+        assert client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": frames, "fps": fps}}).status_code == 400
+    assert client.get("/api/models").json()[[m["id"] for m in client.get("/api/models").json()].index("ltx-2.5")]["clip_seconds"] == 10

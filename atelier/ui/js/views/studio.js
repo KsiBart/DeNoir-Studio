@@ -153,6 +153,7 @@ export function restore(form, params, sizes = {}) {
 //   meta(job) -> text              a tile's badge ("▶ 5 s · 16:9"); its age moves to the tooltip
 //   caption(job, index) -> [first, ...rest]   the result toolbar's caption
 //   player: true                   videos get the Mac-style player bar (kit.js player) instead of WebKit's controls
+//   note(job) -> element | null      a line above the result's buttons (Video: why a long video is shorter)
 //   stripEmpty: text               what the empty strip says
 //   failed(job) -> bool            a run with no output that gets its own "Didn't finish" tile and frame (Video, R2 V1):
 //                                  selecting it shows busy(job) with the error card on it ([data-notes] in busy's element)
@@ -256,7 +257,7 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
         const el = resultToolbar(sel, { index: at, ...acts, caption: look.caption?.(sel, at),
           trash: { run: () => trashResult(sel, at), disabled: busy, title: busy ? "Wait for the run to finish" : null } });
         // an avatar's result gets the lock card (why, Try again, Show log); any other skipped lock the one-line note (R2 FaceFusion)
-        const lockNote = lockCard(sel, at) || faceLockLine(sel);
+        const lockNote = lockCard(sel, at) || faceLockLine(sel) || look.note?.(sel); // look.note: a screen's own line (Video: a long video stopped early)
         if (lockNote) el.insertBefore(lockNote, el.querySelector(".result-acts"));
         shown.els[0].oncontextmenu = (e) => { e.preventDefault(); el.querySelector("[aria-haspopup=menu]").openAt(e.clientX, e.clientY); };
         tools = { key: toolKey, el, job: sel, index: at, more: acts.more };

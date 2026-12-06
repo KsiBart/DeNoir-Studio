@@ -22,7 +22,11 @@ REST
                                      optional (what the new area shows). The original keeps its pixels and size; up to 3 checked
                                      tries, params.extend_note when none passed (the best one is kept).
                                      Video with params.image: prompt optional (empty: the photo moves naturally;
-                                     Camera / Motion chip words alone are the prompt)
+                                     Camera / Motion chip words alone are the prompt). Video length: params.frames
+                                     (seconds × fps + 1, up to 90 s) and params.fps (8-60). Longer than the model's
+                                     clip_seconds (GET /api/models): one job of joined clips (long_video.py), stage
+                                     "Clip n of m · …", params.segments = m; Stop or a failed clip keeps the clips
+                                     made so far as the result, with params.long_note saying so
   GET    /api/jobs/{id}?wait=SECONDS one job plus "files" (absolute output paths); waits up to SECONDS for it to finish
   GET    /api/jobs/{id}/preview      newest step preview of a running image job, or a video's draft frame (JPEG, 404 until there is one)
   GET    /api/jobs/{id}/poster?index=I  first frame of video output I (JPEG, made on first request for older videos);
@@ -122,7 +126,7 @@ from urllib.parse import parse_qs
 from fastapi.staticfiles import StaticFiles
 from huggingface_hub import login, logout, whoami
 
-from . import avatars, config, crashlog, engines, models, monitor, network, posters, prompt_helper, safety, updates
+from . import avatars, config, crashlog, engines, long_video, models, monitor, network, posters, prompt_helper, safety, updates
 from .engines import facefusion, outpaint
 from .jobs import Queue
 
@@ -380,6 +384,11 @@ def _create_job(body: dict) -> dict:
         _check_extend(body.get("kind"), params)
     elif body.get("kind") in ("image", "video") and not str(params.get("prompt", "")).strip() and not (body.get("kind") == "video" and params.get("image")):
         raise HTTPException(400, "prompt is required" + (" (or a start image: params.image)" if body.get("kind") == "video" else ""))
+    if body.get("kind") == "video" and (params.get("frames") is not None or params.get("fps") is not None):
+        frames, fps = params.get("frames", 121), params.get("fps", 24)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (frames, fps)) or not 8 <= fps <= 60 or frames != int(frames) \
+                or not 9 <= frames <= long_video.LONGEST_SECONDS * fps + 1:
+            raise HTTPException(400, f"frames: a whole number from 9 to {long_video.LONGEST_SECONDS} s × fps + 1; fps: 8 to 60")
     if body.get("kind") == "upscale" and (not params.get("image") or params.get("scale", 2) not in (2, 4)):
         raise HTTPException(400, "upscale needs an image and scale 2 or 4")
     if body.get("kind") == "faceswap" and not (params.get("source") and params.get("target")):

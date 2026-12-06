@@ -131,7 +131,9 @@ async def generate_video(
     avatar: str | None = None,
     avatars: list[str] | None = None,
 ) -> dict:
-    """Generate a 2-10 s video with sound (MP4) from a prompt, optionally starting from a local image.
+    """Generate a 2-90 s video with sound (MP4) from a prompt, optionally starting from a local image. Longer than
+    10 s: clips of up to 10 s made one after another, each starting from the last frame, joined into one MP4
+    (a 60 s video takes several times as long as a 10 s clip).
 
     prompt: required without image_path. With image_path it may be empty: the photo comes to life with natural,
     subtle motion and a steady camera.
@@ -143,7 +145,7 @@ async def generate_video(
     of the avatar in the scene is drawn first (about a minute more). avatars: 2-3 of them, named in the prompt.
     """
     fps = 24
-    params = {"prompt": prompt, "width": width or 1280, "height": height or 704, "fps": fps, "frames": max(2, min(10, seconds)) * fps + 1,
+    params = {"prompt": prompt, "width": width or 1280, "height": height or 704, "fps": fps, "frames": max(2, min(90, seconds)) * fps + 1,
               "fast": fast, "negative_prompt": negative_prompt, "seed": seed}
     params |= await _team(avatar, avatars)
     if image_path:

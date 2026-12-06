@@ -7,7 +7,8 @@ LTX-2.5-Diffusers' default `transformer/` is the DISTILLED model. It runs on fix
   quality (default)  two-stage: 8 sigmas at half resolution, x2 latent upsample, 3-sigma refine at full resolution
   fast               one stage: 8 sigmas at full resolution
 
-Params: prompt (optional with image: engines.video_prompt), negative_prompt, width, height, frames, fps, seed, fast, image (uploaded start frame: image-to-video).
+Params: prompt (optional with image: engines.video_prompt), negative_prompt, width, height, frames, fps, seed, fast, image (uploaded start frame: image-to-video),
+last_frame (also return the last frame as a PNG: long_video.py).
 The whole pipeline stays on the GPU: on 128 GB+ Macs no CPU offload is needed.
 
 Do not add the repo's distilled LoRA: it is for the full (SFT) transformer; on the distilled one it gave dark,
@@ -173,6 +174,10 @@ class Engine:
         encode_video(video[0], fps=fps, output_path=str(out), audio=audio[0].float().cpu(),
                      audio_sample_rate=t2v.vocoder.config.output_sampling_rate)
         job.params["seed"] = seed
+        if p.get("last_frame"):  # long_video.py: the next clip starts from this frame, never through the video codec
+            last = output_path(job, "png", 1)
+            Image.fromarray((video[0][-1] * 255).round().clip(0, 255).astype("uint8")).save(last)
+            return [out, last]
         return [out]
 
     def unload(self):

@@ -7,6 +7,7 @@ import { enhancer, hint as chips } from "./enhance.js";
 
 const SIZES = { "16:9": [1280, 704], "9:16": [704, 1280], "1:1": [960, 960], "3:2": [768, 512] };
 const LENGTHS = [3, 5, 8, 10]; // seconds; [URGENT] fixed steps instead of the 2-10 s slider (ux2 board 2, v1)
+const LONG = [20, 30, 45, 60, 90]; // one job of joined clips (long_video.py, owner 2026-12-06): the lengths above the model's longest clip
 const form = { model: null, prompt: "", negative_prompt: "", ratio: "16:9", width: 1280, height: 704, seconds: 5, fps: 24, seed: "", image: null, aspect: null, fast: false, avatars: [], face_lock: true, vary_expression: true, vary_hair: false,
   from: null }; // from: the start image is a frame of a clip (R2 V4): {label: "Last frame", prompt, ratio}
 // "Original": the start image's shape at the pixel count of the model's default size, on LTX's grid (engines.GRID)
@@ -18,6 +19,14 @@ const original = () => { form.ratio = "Original"; [form.width, form.height] = fi
 const BASE = 121 * 1280 * 704, DEFAULT_SECONDS = { best: 360, fast: 120 }; // 5 s at 16:9 on an M3 Ultra, before any run
 const videoModel = () => state.models.find((m) => m.kind === "video" && m.status.state === "installed");
 const lowMemory = () => !!videoModel()?.low_memory; // docs/LOW_MEMORY.md
+const clipMax = () => videoModel()?.clip_seconds || 10; // the longest single clip
+// frames of each clip a length is made of: long_video.plan on the server, kept in step
+const clipsOf = (seconds, fps) => {
+  const frames = seconds * fps + 1, longest = Math.floor((clipMax() * fps) / 8) * 8 + 1;
+  if (frames <= longest) return [frames];
+  const n = Math.ceil((frames - 1) / (longest - 1));
+  return Array(n).fill(Math.max(8, Math.round((frames - 1) / n / 8) * 8) + 1);
+};
 function rate(fast) {
   const low = lowMemory(); // low-memory runs are slower: only runs in the same mode count
   const runs = jobsOf("video").filter((j) => j.kind === "video" && j.state === "done" && j.started && j.finished && !!j.params.fast === fast && j.params.frames && j.params.width && !!j.params.low_memory === low).slice(0, 5);
@@ -25,7 +34,8 @@ function rate(fast) {
   if (!runs.length) return (first?.[fast ? "fast" : "best"] ?? DEFAULT_SECONDS[fast ? "fast" : "best"]) / BASE;
   return runs.reduce((s, j) => s + (j.finished - j.started) / (j.params.frames * j.params.width * j.params.height), 0) / runs.length;
 }
-const timeOf = (fast) => rate(fast) * (form.seconds * form.fps + 1) * form.width * form.height + (form.avatars?.length && !form.image ? 60 : 0);
+// a long video: its clips one after another, each estimated as a single clip
+const timeOf = (fast) => rate(fast) * clipsOf(form.seconds, form.fps).reduce((a, f) => a + f, 0) * form.width * form.height + (form.avatars?.length && !form.image ? 60 : 0);
 const estimate = (fast) => (fast ? Math.min(timeOf(true), timeOf(false)) : timeOf(false)); // a few slow Fast runs never make Fast read longer than Best
 const about = (s) => (s < 60 ? "under a minute" : `about ${Math.round(s / 60)} min`);
 const approx = (s) => (s < 60 ? "<1 min" : `~${Math.round(s / 60)} min`);
@@ -43,15 +53,16 @@ const since = (j) => { const a = ago(j.finished || j.created); return a === "now
 
 // ---- a run's phases, from the engine's stage text (engines/ltx_video.py, avatars.py) -------------------------------
 const ORDER = ["wait", "load", "frame", "draft", "pass", "upscale", "refine", "encode"];
+const clipOf = (job) => /^Clip (\d+) of (\d+)/.exec(job.stage || ""); // a long video's "Clip 2 of 6 · Draft · step 3/8"
 function phaseOf(job) {
-  const s = job.stage || "";
+  const s = (job.stage || "").replace(/^Clip \d+ of \d+( · )?/, "");
   if (job.state === "queued") return "wait";
   if (/^Loading|\d+ of \d+ GB/.test(s)) return "load";
   if (/^Start frame/.test(s)) return "frame";
   if (/^Draft/.test(s)) return "draft";
   if (/^Upscaling/.test(s)) return "upscale";
   if (/^Refine/.test(s)) return "refine";
-  if (/^(Encoding|Locking|Measuring)/.test(s)) return "encode";
+  if (/^(Encoding|Locking|Measuring|Joining)/.test(s)) return "encode";
   if (/^step/.test(s)) return "pass";
   return "load";
 }
@@ -60,9 +71,10 @@ const draftReady = (job) => !job.params.fast && ["upscale", "refine", "encode"].
 const previewOf = (job) => draftReady(job) ? `/api/jobs/${job.id}/preview?s=draft`
   : job.params.image ? `/uploads/${encodeURIComponent(job.params.image)}` : null;
 
-const marks = new Map(); // job id -> {phase: when first seen}, for "Draft ✓ 0:41"
+const marks = new Map(); // job id (and clip) -> {phase: when first seen}, for "Draft ✓ 0:41"
 function mark(job) {
-  const m = marks.get(job.id) || marks.set(job.id, {}).get(job.id);
+  const key = `${job.id}/${clipOf(job)?.[1] || ""}`; // each clip of a long video has its own steps
+  const m = marks.get(key) || marks.set(key, {}).get(key);
   m[phaseOf(job)] ??= Date.now() / 1000;
   return m;
 }
@@ -113,7 +125,7 @@ function progressCard(job, { others }) {
   return h("div", { class: "progress-card vcard", role: "status" },
     h("div", { class: "vcard-head" },
       h("div", {},
-        h("h3", {}, "Making your video"),
+        h("h3", {}, clipOf(job) ? `Making your video · clip ${clipOf(job)[1]} of ${clipOf(job)[2]}` : "Making your video"),
         h("p", {}, [elapsed >= 1 && `${clock(elapsed)} so far`, left != null && `${about(left)} left`].filter(Boolean).join(" · ") || "Starting")),
       others > 0 && queue(`${others} waiting ›`), stop),
     h("ol", { class: "vsteps" }, rows),
@@ -141,7 +153,7 @@ function slimLine(job) {
   const text = plainPrompt(job.params), short = text.length > 34 ? `${text.slice(0, 32).trimEnd()}…` : text;
   const left = leftOf(job);
   const sep = "\u00a0· "; // a no-break space before the dot: when the line wraps, the "·" stays at the end of the line above
-  const head = n ? `Next video${sep}Waiting #${n}` : load ? `Loading ${modelName(job.model)}` : "Making a video";
+  const head = n ? `Next video${sep}Waiting #${n}` : load ? `Loading ${modelName(job.model)}` : clipOf(job) ? `Making a video${sep}clip ${clipOf(job)[1]} of ${clipOf(job)[2]}` : "Making a video";
   const tail = n ? startsAfter(job) : load ? "" : [`${Math.round((job.progress || 0) * 100)}%`, left != null && `${about(left)} left`].filter(Boolean).join(sep);
   return h("div", { class: "vline", role: "status" },
     h("span", { class: "vline-n", "aria-hidden": "true" }, n ? `#${n}` : icon("video")),
@@ -248,8 +260,9 @@ export function videoView() {
     const busy = [...state.jobs.values()].some((j) => j.state === "running" || j.state === "queued");
     const cont = form.image && form.from; // one line: the size makes way for the queue or the continued clip
     const chipped = !setting("prompt_helper") && (chips.camera || chips.motion);
+    const clips = clipsOf(form.seconds, form.fps).length; // a long video says how it is made
     why.replaceChildren(empty ? `No prompt: the photo moves ${chipped ? "as Camera and Motion say" : "naturally"} · ` : "",
-      `${form.seconds} s · ${form.ratio || shapeOf(form)} · ${busy || cont || empty ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
+      `${form.seconds} s${clips > 1 ? `, ${clips} clips joined` : ""} · ${form.ratio || shapeOf(form)} · ${busy || cont || empty || clips > 1 ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
       h("b", {}, about(estimate(form.fast))), cont ? " · continues a clip" : busy ? " · joins the queue" : lowMemory() ? " on this Mac · low-memory mode" : " on this Mac");
   };
 
@@ -329,7 +342,8 @@ export function videoView() {
       if (form.image === n) build();
     };
     const shapes = [form.image && form.aspect && "Original", ...Object.keys(SIZES)].filter(Boolean);
-    const lengths = LENGTHS.includes(form.seconds) ? LENGTHS : [...LENGTHS, form.seconds].sort((a, b) => a - b); // a reused 7 s clip keeps its length
+    const long = LONG.filter((x) => x > clipMax());
+    const lengths = LENGTHS.includes(form.seconds) || long.includes(form.seconds) ? LENGTHS : [...LENGTHS, form.seconds].sort((a, b) => a - b); // a reused 7 s clip keeps its length
     const people = avatarPicker(form, build);
     const hint = people.querySelector?.(".av-lbl small"); // v14: this screen makes clips, not pictures
     if (hint) hint.textContent = hint.textContent.replace("every picture", "every clip");
@@ -348,6 +362,8 @@ export function videoView() {
             build();
           }),
           seg("Length", lengths.map((s) => [s, `${s} s`]), form.seconds, (s) => { form.seconds = s; build(); }),
+          long.length > 0 && seg("Long", long.map((s) => [s, s < 60 ? `${s} s` : `${s / 60} min`, null, `${s} s: ${clipsOf(s, form.fps).length} clips, each starting from the last frame of the one before, joined into one video`]),
+            form.seconds, (s) => { form.seconds = s; build(); }),
           seg("Quality", [[false, "Best", approx(estimate(false)), "Draft at half size, upscale, then refine at full size"], [true, "Fast", approx(estimate(true)), "One pass at full size: quicker, a little less detail"]],
             form.fast, (f) => { form.fast = f; build(); })),
         h("details", {}, h("summary", {}, "Advanced: avoid, frame rate, seed"), h("div", {},
@@ -428,6 +444,7 @@ export function videoView() {
       meta: (j) => `▶ ${secondsOf(j.params)} s · ${shapeOf(j.params)}`,
       caption: (j) => [plainPrompt(j.params) || "Video", `${secondsOf(j.params)} s`, shapeOf(j.params), j.params.fast ? "Fast" : "Best", modelName(j.model), since(j)],
       player: true,
+      note: (j) => j.params.long_note ? h("p", { class: "lock-note", role: "note" }, icon("alert"), h("span", {}, j.params.long_note)) : null,
       stripEmpty: "Your videos will line up here.",
     },
   });

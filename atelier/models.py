@@ -42,6 +42,7 @@ class Model:
     # the reference Mac (M5 Ultra, 64 GPU cores, weights in RAM) and GB read from the drive per run. Video: {"best", "fast"}.
     seconds: dict = field(default_factory=dict)
     drive_gb: dict = field(default_factory=dict)
+    clip_seconds: float = 0  # video: the longest single clip; a longer video is joined clips (long_video.py). 0 = no limit
 
 
 CATALOG: list[Model] = [
@@ -95,6 +96,7 @@ CATALOG: list[Model] = [
         drive_gb={"stream": {"best": 470, "fast": 328}},
         ignore=("transformer_full/*", "*distilled-lora*", "prompt_enhancer/*", "README.md", ".gitattributes"),
         defaults={"width": 1280, "height": 704, "frames": 121, "fps": 24},
+        clip_seconds=10,
         license_url="https://huggingface.co/Lightricks/LTX-2.5-Diffusers",
     ),
     Model(

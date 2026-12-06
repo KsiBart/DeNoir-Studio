@@ -14,7 +14,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import config, crashlog, engines, posters, safety
+from . import config, crashlog, engines, long_video, posters, safety
 from .engines import memory
 from .models import BY_ID
 
@@ -324,12 +324,22 @@ class Queue:
 
                 def step(name, model_id, params, prog, outputs):
                     sub = Job(kind=BY_ID[model_id].kind, model=model_id, params=params, id=job.id, outputs=outputs)
+                    if long_video.is_long(BY_ID[model_id], params):
+                        return self._long(job, sub, prog)
                     return self._engine_run(job, name, sub, prog)
 
                 return avatars.run(job, step, progress)
+            if long_video.is_long(BY_ID[job.model], job.params):
+                return self._long(job, job, progress)
             return self._engine_run(job, BY_ID[job.model].engine, job, progress)
         finally:
             self._using.pop(job.id, None)
+
+    def _long(self, job: Job, work: Job, progress) -> list:
+        """A video longer than one clip: one engine run per clip (each checks memory), joined (long_video.py)."""
+        model = BY_ID[work.model]
+        clip = lambda params, prog: self._engine_run(job, model.engine, Job(kind=work.kind, model=work.model, params=params, id=job.id), prog)  # noqa: E731
+        return long_video.run(job, model, work.params, clip, progress)
 
     def _engine_run(self, job: Job, name: str, work: Job, progress) -> list:
         """Run `work` (the job, or one step of an avatar job) on engine `name`: wait for memory, then the engine's thread."""
