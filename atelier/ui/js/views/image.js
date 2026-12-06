@@ -29,12 +29,14 @@ const measure = (build) => {
 // shortcut: linear in images × pixels × steps and counts the model load into the first runs; fit a curve if it is off
 const FIRST_GUESS = { "qwen-image-2.1-turbo": 10 }; // seconds for one 1 MP image at the model's own steps, before any run (else 40)
 const mp = (p) => ((p.width || 1024) * (p.height || 1024)) / 1048576;
+const lowMemory = () => !!state.models.find((m) => m.id === form.model)?.low_memory; // docs/LOW_MEMORY.md
 function estimate() {
-  const runs = jobsOf("image").filter((j) => j.kind === "image" && j.model === form.model && j.state === "done" && j.started && j.finished && j.outputs.length && j.params.steps).slice(0, 5);
+  const low = lowMemory(); // low-memory runs are slower: only runs in the same mode count
+  const runs = jobsOf("image").filter((j) => j.kind === "image" && j.model === form.model && j.state === "done" && j.started && j.finished && j.outputs.length && j.params.steps && !!j.params.low_memory === low).slice(0, 5);
   const size = form.edit_image ? 1 : mp(form), n = form.count || 1;
   if (runs.length) return n * size * form.steps * runs.reduce((s, j) => s + (j.finished - j.started) / (j.outputs.length * mp(j.params) * j.params.steps), 0) / runs.length;
   const steps = state.models.find((m) => m.id === form.model)?.defaults?.steps || 40;
-  return n * size * (FIRST_GUESS[form.model] ?? 40) * (form.steps / steps);
+  return n * size * (state.models.find((m) => m.id === form.model)?.estimate_s ?? FIRST_GUESS[form.model] ?? 40) * (form.steps / steps);
 }
 const about = (s) => (s < 60 ? `about ${Math.max(5, Math.round(s / 5) * 5)} s` : `about ${Math.round(s / 60)} min`);
 
@@ -76,7 +78,7 @@ export function imageView() {
     const n = form.count || 1, ahead = [...state.jobs.values()].filter((j) => j.state === "running" || j.state === "queued").length;
     const shape = edit ? "the photo's shape" : form.ratio || `${form.width}×${form.height}`;
     why.replaceChildren(h("b", {}, `${n} ${n === 1 ? "image" : "images"}`), ` · ${shape} · `,
-      ...(ahead ? [`joins the queue · ${ahead} ahead`] : [edit ? "" : `${form.width}×${form.height} · `, h("b", {}, about(estimate())), " on this Mac"]));
+      ...(ahead ? [`joins the queue · ${ahead} ahead`] : [edit ? "" : `${form.width}×${form.height} · `, h("b", {}, about(estimate())), lowMemory() ? " on this Mac · low-memory mode" : " on this Mac"]));
   };
   go.addEventListener("make-ready", showFoot);
 

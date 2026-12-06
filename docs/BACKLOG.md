@@ -24,6 +24,7 @@ ideas); a design idea that gets picked moves here.
 
 ## Open (from earlier work)
 
+- **Low-memory mode** (24 GB Macs, owner's study request 2026-12-06): **Done** on branch low-memory, simulated on the M5 Ultra ([LOW_MEMORY.md](LOW_MEMORY.md)). Needs one run of each model on a real 24 GB Mac to replace the first time estimates and confirm the 18 GB video peak.
 - **iPhone offline mode**: built (FLUX.2 klein 4B on the phone, loaded in stages), not yet confirmed on the real iPhone. Needs the owner to run one generation on the device.
 - **Design iterations**: pick review notes or ideas on the design canvas; redesigns go next to today's screens.
 - **Promo material**: hero banner, iPhone frames, social cards, a short capture of the live preview (see the canvas's promo note).

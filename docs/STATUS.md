@@ -33,6 +33,7 @@ Data lives outside the repo: Settings → Storage, default `/Volumes/AI/Atelier`
 ## Open items
 
 - **Roadmap** (README): image editing with Qwen-Image 2.1 Edit, SeedVR2 upscaling, more mflux models (FLUX.2/3, Z-Image, Krea 2), LoRA library, signed self-contained DMG.
+- **Low-memory mode** ([LOW_MEMORY.md](LOW_MEMORY.md)): every model runs on a 24 GB Mac in simulation (GPU caps and the memory guard set to 24 GB on the M5 Ultra); not yet on a real one.
 - **Not exercised end to end:** `video_cpu_offload` (for Macs under 128 GB), image precision 8/4-bit, the Base/Plus tiers on real smaller Macs, the update flow against a real GitHub release (the git fast-forward itself is tested).
 - **Warnings to clean up:** FastAPI `on_event` deprecation (move to lifespan), Starlette TestClient httpx deprecation.
 - **ComfyUI** is still installed on the author's Mac (`~/ComfyUI-Installs`, models in `~/ComfyUI-Shared`, ~330 GB). DeNoir Studio does not use it. Deleting it is the owner's call.

@@ -5,7 +5,7 @@ import { h, toast } from "../ui.js";
 import { button, fmt, pill, savedTick } from "../kit.js";
 
 const LABELS = {
-  bf16: "Full", 8: "8-bit", 4: "4-bit", coreml: "Neural Engine", cpu: "CPU",
+  bf16: "Full", 8: "8-bit", 4: "4-bit", coreml: "Neural Engine", cpu: "CPU", auto: "Auto", on: "On", off: "Off",
   system: "System", dark: "Dark", light: "Light",
   image: "Image", video: "Video", faceswap: "Face Swap", gallery: "Gallery", monitor: "Monitor",
   hyperswap_1a_256: "HyperSwap 1a · 256 px", hyperswap_1b_256: "HyperSwap 1b · 256 px", hyperswap_1c_256: "HyperSwap 1c · 256 px",
@@ -349,6 +349,12 @@ const SECTIONS = [
   ["about", "About", () => "Version, updates and help."],
 ];
 let section = "storage"; // the section shown, kept while the app runs
+// Low-memory mode (docs/LOW_MEMORY.md): what it does, and which installed models use it on this Mac right now
+function lowMemoryHint() {
+  const using = state.models.filter((m) => m.low_memory && m.status.state === "installed").map((m) => m.name);
+  return "Reads big models from the drive while they run, so they fit a Mac with little memory. Slower. Auto: only for models this Mac can't hold." +
+    (using.length ? ` In use now: ${using.join(", ")}.` : "");
+}
 // Opens Settings at one section ("helper" from the Enhance card's Open Settings)
 export const openSettings = (id) => { section = id; location.hash = "settings"; };
 let whyOpen = false; // "Why up to 3 on this Mac" stays open across re-renders
@@ -369,7 +375,8 @@ function sectionBody(id, rerender) {
         ...group("Memory",
           tuned("Keep models loaded", "The next job starts instantly. Off frees memory when you switch between image, video and face swap.", "keep_models_loaded", toggle("keep_models_loaded", "Keep models loaded")),
           tuned("Image model precision", "Full is best quality; 8-bit and 4-bit use less memory.", "image_precision", segmented("image_precision", "Image model precision")),
-          tuned("Video memory saver", "Moves idle parts of the video model off the GPU. Slower, needs far less memory.", "video_cpu_offload", toggle("video_cpu_offload", "Video memory saver"))),
+          tuned("Video memory saver", "Moves idle parts of the video model off the GPU. Slower, needs far less memory.", "video_cpu_offload", toggle("video_cpu_offload", "Video memory saver")),
+          row("Low-memory mode", lowMemoryHint(), segmented("low_memory", "Low-memory mode"))),
         ...group("Jobs",
           tuned("Jobs at once", h("span", {}, "1 runs jobs one after another. 2 or 3 let image, video and face swap overlap; each runs slower.",
             h("details", { class: "set-why", open: whyOpen, ontoggle: (ev) => (whyOpen = ev.target.open) }, h("summary", {}, e.max > 1 ? `Why up to ${e.max} on this Mac` : "Why only 1 on this Mac"),

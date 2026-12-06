@@ -16,9 +16,13 @@ const original = () => { form.ratio = "Original"; [form.width, form.height] = fi
 // ---- how long a clip takes: the last runs on this Mac, per mode, scaled by frames × pixels ----------------------
 // shortcut: linear in frames × pixels and blind to model loading; good to "about N min", fit a curve if it is off
 const BASE = 121 * 1280 * 704, DEFAULT_SECONDS = { best: 360, fast: 120 }; // 5 s at 16:9 on an M3 Ultra, before any run
+const videoModel = () => state.models.find((m) => m.kind === "video" && m.status.state === "installed");
+const lowMemory = () => !!videoModel()?.low_memory; // docs/LOW_MEMORY.md
 function rate(fast) {
-  const runs = jobsOf("video").filter((j) => j.kind === "video" && j.state === "done" && j.started && j.finished && !!j.params.fast === fast && j.params.frames && j.params.width).slice(0, 5);
-  if (!runs.length) return DEFAULT_SECONDS[fast ? "fast" : "best"] / BASE;
+  const low = lowMemory(); // low-memory runs are slower: only runs in the same mode count
+  const runs = jobsOf("video").filter((j) => j.kind === "video" && j.state === "done" && j.started && j.finished && !!j.params.fast === fast && j.params.frames && j.params.width && !!j.params.low_memory === low).slice(0, 5);
+  const first = videoModel()?.estimate_s; // the server's guess for this Mac and mode: {best, fast} seconds for 5 s at 16:9
+  if (!runs.length) return (first?.[fast ? "fast" : "best"] ?? DEFAULT_SECONDS[fast ? "fast" : "best"]) / BASE;
   return runs.reduce((s, j) => s + (j.finished - j.started) / (j.params.frames * j.params.width * j.params.height), 0) / runs.length;
 }
 const timeOf = (fast) => rate(fast) * (form.seconds * form.fps + 1) * form.width * form.height + (form.avatars?.length && !form.image ? 60 : 0);
@@ -242,7 +246,7 @@ export function videoView() {
     const busy = [...state.jobs.values()].some((j) => j.state === "running" || j.state === "queued");
     const cont = form.image && form.from; // one line: the size makes way for the queue or the continued clip
     why.replaceChildren(`${form.seconds} s · ${form.ratio || shapeOf(form)} · ${busy || cont ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
-      h("b", {}, about(estimate(form.fast))), cont ? " · continues a clip" : busy ? " · joins the queue" : " on this Mac");
+      h("b", {}, about(estimate(form.fast))), cont ? " · continues a clip" : busy ? " · joins the queue" : lowMemory() ? " on this Mac · low-memory mode" : " on this Mac");
   };
 
   // a segmented control: one tab stop, arrows move, ↩ / Space pick
