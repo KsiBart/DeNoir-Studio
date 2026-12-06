@@ -23,18 +23,21 @@ DIR = config.ENGINES / "facefusion"
 PYTHON = DIR / ".venv/bin/python"
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 _PERCENT = re.compile(r"(\d{1,3})%\|")
-# What a stop says (UX rule R2 "FaceFusion"): never an exit code or a log path. FaceFusion exits 3 without a word when its
-# content check refuses the target (workflows/to_image.py, to_video.py); it logs "no source face detected" for a face photo
-# without a face.
+# What a stop says (UX rule R2 "FaceFusion"): never an exit code or a log path. FaceFusion's content check refuses the target
+# without a word (workflows/to_image.py, to_video.py return 3); headless-run turns that into exit 1 right after
+# "processing step 1 of 1" (core.process_headless). It logs "no source face detected" for a face photo without a face.
 CONTENT_CHECK = "FaceFusion's content check stopped this swap"
 NO_FACE = "No face found in the face photo"
 
 
-def stop_reason(returncode: int, no_face: bool) -> str:
-    """The job's error for a FaceFusion run that left no output."""
+_STEP = re.compile(r"processing step \d+ of \d+")
+
+
+def stop_reason(returncode: int, no_face: bool, silent: bool = False) -> str:
+    """The job's error for a FaceFusion run that left no output. silent: nothing was said after "processing step"."""
     if no_face:
         return f"{NO_FACE}. Use a photo where the face is clear."
-    if returncode in (0, 3):  # 3: the content check; 0 with nothing written: the same check on a path that does not say so
+    if returncode in (0, 3) or silent:  # 3: the content check; 0 with nothing written: the same check on a path that does not say so
         return f"{CONTENT_CHECK}. Nothing was saved; another target usually works."
     return "FaceFusion stopped before it finished. Its log has the details."
 
@@ -142,7 +145,7 @@ def swap(sources: list[Path], target: Path, out: Path, progress, enhance: bool =
     stage = stage or ("Processing frames" if is_video else "Swapping faces")
     progress(0, stage)
     log = log or config.LOGS / f"facefusion-{out.stem}.log"
-    model_failed = no_face = False
+    model_failed = no_face = silent = False
     with subprocess.Popen(cmd, cwd=DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1) as proc, open(log, "a" if execution == "cpu" or threads else "w") as f:
         try:
             for line in _lines(proc.stdout):
@@ -151,6 +154,8 @@ def swap(sources: list[Path], target: Path, out: Path, progress, enhance: bool =
                 no_face = no_face or "no source face detected" in line
                 if m := _PERCENT.findall(line):
                     progress(int(m[-1]) / 100, stage)
+                else:  # a progress bar (a video's content analysis) says nothing; any other line after the step does
+                    silent = bool(_STEP.search(line))
         except BaseException:  # cancelled or failed: never leave FaceFusion running
             proc.kill()
             raise
@@ -160,7 +165,7 @@ def swap(sources: list[Path], target: Path, out: Path, progress, enhance: bool =
         _drop_broken_cache()
         return swap(sources, target, out, progress, enhance, log, stage, execution, every_frame, position=position, threads=1)
     if proc.returncode != 0 or not out.exists():
-        raise RuntimeError(stop_reason(proc.returncode, no_face))
+        raise RuntimeError(stop_reason(proc.returncode, no_face, silent))
 
 
 def _drop_broken_cache() -> None:

@@ -239,6 +239,10 @@ def _fake_facefusion(monkeypatch, tmp_path, body):
 @pytest.mark.parametrize(("body", "said"), [
     ('echo "[FACEFUSION.CORE] processing step 1 of 1"; exit 3\n', "FaceFusion's content check stopped this swap. Nothing was saved"),
     ('echo "[FACEFUSION.CORE] processing step 1 of 1"\n', "FaceFusion's content check stopped this swap"),  # exit 0, no output
+    # headless-run: the content check's silent 3 becomes exit 1 right after the step line (a video's analysis bar in between)
+    ('echo "[FACEFUSION.CORE] processing step 1 of 1"; echo "analysing: 100%|=====|"; exit 1\n', "FaceFusion's content check stopped this swap"),
+    ('echo "[FACEFUSION.CORE] processing step 1 of 1"; echo "[FACEFUSION.CORE] ffmpeg is not installed"; exit 1\n',
+     "FaceFusion stopped before it finished"),
     ('echo "[FACEFUSION.PROCESSORS.FACE_SWAPPER] no source face detected!"; exit 1\n', "No face found in the face photo"),
     ("exit 1\n", "FaceFusion stopped before it finished"),
 ])
@@ -248,6 +252,17 @@ def test_a_facefusion_stop_says_why_in_plain_words(monkeypatch, tmp_path, body, 
         facefusion.swap([tmp_path / "a.png"], tmp_path / "t.png", tmp_path / "out.png", lambda *a: None, enhance=False, log=tmp_path / "log")
     assert str(e.value).startswith(said)
     assert "exit" not in str(e.value) and str(tmp_path) not in str(e.value)  # never an exit code or a log path
+
+
+def test_a_lock_the_content_check_skipped_silently_keeps_the_picture_and_says_why(monkeypatch, tmp_path):
+    _fake_facefusion(monkeypatch, tmp_path, 'echo "[FACEFUSION.CORE] processing step 1 of 1"; exit 1\n')  # FaceFusion 3.9 headless-run
+    (tmp_path / ".assets/models").mkdir(parents=True)  # is_installed()
+    monkeypatch.setattr(avatars, "embed", lambda files, every_face=False: [])
+    a = client.post("/api/avatars", json={"name": "Skipped", "photos": [png()]}).json()["avatar"]
+    done = wait(client.post("/api/jobs", json={"kind": "image", "model": "qwen-image-2.1",
+                                               "params": {"prompt": "in a park", "avatar": a["id"]}}).json()["id"])
+    assert done["state"] == "done" and (config.OUTPUTS / done["outputs"][0]).read_bytes() == b"png"  # kept without the lock
+    assert done["params"]["face_lock_note"] == "Face not locked · FaceFusion's content check stopped it"
 
 
 def test_lock_reason_is_short_and_plain():
