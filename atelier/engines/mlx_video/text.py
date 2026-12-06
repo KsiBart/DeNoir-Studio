@@ -279,7 +279,7 @@ def prompt_embeds(snapshot: Path, prompts: list[str], quant: str = "q8", folder:
         packed = mx.concatenate([mx.zeros((B, ids.shape[1] - L, F), DT), packed], axis=1)
     out = to_torch(packed, device), torch.from_numpy(mask.astype(np.int64)).to(device)
     del packed
-    mx.clear_cache()
+    _release()
     return out
 
 
@@ -301,8 +301,18 @@ def encode(snapshot: Path, prompts: list[str], quant: str = "q8", folder: Path |
     del model, packed
     out = {"video": to_torch(v, device), "audio": to_torch(a, device), "mask": torch.from_numpy(np.array(mm).astype(np.int64)).to(device)}
     del v, a
-    mx.clear_cache()
+    _release()
     return out
+
+
+def _release():
+    """Give the freed Metal memory back: MLX's cache, and torch's MPS cache, which otherwise kept 2-4 GB of the
+    process footprint after an encode (measured, docs/MLX_VIDEO.md)."""
+    import torch
+
+    mx.clear_cache()
+    if torch.backends.mps.is_available():
+        torch.mps.empty_cache()
 
 
 class ConnectorsShim:

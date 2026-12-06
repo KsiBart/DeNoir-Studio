@@ -4,9 +4,9 @@ Question (owner-approved test): can the video model's denoising transformer run 
 so a video fits a 16 GB Mac (~10 GB for the job) and runs comfortably on 24 GB? Today the full path peaks at 80 GB
 for 5 s and the streamed low-memory path at 18.2 GB (docs/LOW_MEMORY.md); diffusers cannot quantize video on Mac.
 
-Code (experiment, **not wired into the app**): `atelier/engines/mlx_video/` (`transformer.py`, `blocks.py`),
-`scripts/mlx_video_bench.py`, `scripts/mlx_video_run.sh`, `scripts/mlx_video_compare.py`,
-`tests/test_mlx_video.py`. Dependency group `mlx-video` (`uv sync --group mlx-video`).
+Code (experiment, **not wired into the app**): `atelier/engines/mlx_video/` (`transformer.py`, `blocks.py`,
+`text.py`), `scripts/mlx_video_bench.py`, `scripts/mlx_video_text_bench.py`, `scripts/mlx_video_run.sh`,
+`scripts/mlx_video_compare.py`, `tests/test_mlx_video.py`, `tests/test_mlx_video_text.py`. Dependency group `mlx-video` (`uv sync --group mlx-video`).
 
 ## Step 0: existing MLX ports
 
@@ -165,7 +165,7 @@ process at 18.6–19.5 GB. 16 GB needs step 2's VAE and text encoder on MLX; 24 
 | Dependency | `ltx-core-mlx` is git-only and pulls `mlx-lm`: vendor the ~10 files used (MIT notice) or keep the pinned git group | 0.5 |
 | Block files | write the pre-quantized block files on first use (20 s, 10–19 GB on the models drive, disk check, rebuilt when the model updates) or quantize at load when not streaming | 1 |
 | VAE decode, audio VAE, vocoder, upsampler on MLX | ltx-core-mlx has all four with tiled decode: key maps from the diffusers files, verify against torch, decode straight to uint8 frames into the encoder (no float32 copy of the clip) | 3–4 |
-| Text encoder (Gemma) + connectors on MLX | ltx-core-mlx has the Gemma encoder and the connectors: key maps, 8-/4-bit, verify embeddings; removes the 24 GB torch stream per prompt and torch's buffers | 3 |
+| Text encoder (Gemma) + connectors on MLX | **ported and verified, see "Step 2 · text"**; left: wiring into `ltx_video.py` (below) | ~~3~~ 0.5 |
 | Torch out of the video path | follows from the two rows above: −3–5 GB of runtime footprint | 0.5 |
 | Long video | 10 / 15 s clips: activations grow ~linearly (measure at the 24 GB budget), per-clip memory numbers for the queue | 1 |
 | Quality tuning | decide 8- vs 4-bit per Mac; optional: more 8-bit blocks / 8-bit attention, Hadamard-rotated 4-bit | 1–2 |
@@ -174,7 +174,151 @@ process at 18.6–19.5 GB. 16 GB needs step 2's VAE and text encoder on MLX; 24 
 
 Long video itself (`long_video.py`) needs no change: it joins clips the engine makes.
 
+## Step 2 · text: the text encoder and connectors on MLX
+
+Code: `atelier/engines/mlx_video/text.py`, `tests/test_mlx_video_text.py`, `scripts/mlx_video_text_bench.py` (run
+through `BENCH=mlx_video_text_bench.py scripts/mlx_video_run.sh`). Not wired into the app.
+
+### What LTX-2.5 uses
+
+The installed `text_encoder/` is **Gemma-4 12B** (`Gemma4UnifiedForConditionalGeneration`, `gemma4-12b-ltx-v1`):
+48 layers (5 sliding-window : 1 full attention, k = v on the full layers), hidden 3840, 20.3 GB of layers plus a
+1.9 GB embedding table, bf16; the vision/audio towers are unused for text. The pipeline stacks all 49 hidden states
+(embeddings + 48 layers, the last one through the final norm) into `prompt_embeds` (1, 1024, 188 160), left-padded to
+1024 tokens. `connectors/` (5.9 GB) turns that into what the transformer reads: per-token RMS norm, two projections
+188 160 → 4096 (video) / 2048 (audio), then two 8-block 1-D transformers with 128 learnable registers in place of the
+padding. Gemma-4's tokenizer adds no BOS: an empty prompt is all padding (registers only).
+
+### The port
+
+- **Reused (ltx-core-mlx, MIT, the pinned commit):** `Gemma4DecoderLayer`, its RoPE (default / proportional) and
+  causal / sliding-window masks, and `TextEncoderConnector` (projections + connector blocks). mlx-lm 0.32 knows
+  `gemma4_unified` too, but its `load()` keeps the whole model resident and its forward returns logits, not the 49
+  hidden states; ltx-core-mlx's tower exposes the layers one by one and is already pinned (no new dependency).
+- **Added in `text.py`:** key maps from the diffusers files (connectors renamed; all 262 connector tensors and every
+  layer's tensors checked one to one), diffusers' semantics (`_get_gemma_prompt_embeds`, `LTX2TextConnectors.forward`:
+  rms over each layer's 3840 channels, mask, √(4096/3840) / √(2048/3840) rescale, registers by absolute position, the
+  1-D RoPE as the app runs it in float32), q_norm / k_norm eps 1e-6 (MLX's default is 1e-5), connector attention
+  through fused SDPA (ltx-core's bf16 matmul + softmax put single tokens down to cos 0.968; SDPA ≥ 0.994).
+- **Staged, encode-then-free:** `encode(snapshot, prompts, quant)` runs the encoder, frees it, loads the connectors,
+  runs them, frees them, and returns torch tensors exactly as the pipeline hands its transformer (`video` (B, 1024,
+  4096), `audio` (B, 1024, 2048) bf16, `mask` (B, 1024) int64). Nothing of either model stays: MLX active and cache
+  memory are 0 after it, torch's MPS cache is emptied. `prompt_embeds()` (= `_get_gemma_prompt_embeds`) and
+  `ConnectorsShim` (= `LTX2TextConnectors.forward`) cover the pipeline's own two interfaces.
+- **Low memory by construction:** the encoder streams layer by layer (each layer read once per encode, every prompt of
+  the call through it together; the next layer read on a thread while one computes); only the prompt's embedding
+  rows are read (not the 1.9 GB table); the tower runs on the prompt's own columns at their original positions
+  (exact: left padding is masked, RoPE is relative, the 1024 window is wider than any prompt), the padding rows come
+  back as zeros (the connectors zero them anyway). The connectors load part by part, quantized as each arrives.
+- **8-/4-bit:** `quant` = `bf16` · `q8` · `q4` (group 64, every Linear: encoder layers and connectors). The encoder
+  quantizes each bf16 layer as it arrives (no extra disk), or reads pre-quantized per-layer files written once by
+  `export()` (10.8 GB q8 / 5.7 GB q4; bit-identical results, half / a quarter of the reads).
+
+### Verification against torch
+
+Reference: the app's full path on MPS (`LTX2Pipeline.encode_prompt` with the installed text encoder, then
+`LTX2TextConnectors`, bf16, connector RoPE in float32 as `ltx_video.py` sets it). Five fictional prompts: empty, the
+app's neutral image-to-video prompt (`STILL_MOTION`), the long-video test prompt (ferry), a dialogue with sound, and a
+169-token scene. Token ids identical in every case. Each cell: per-token cosine **min / mean**, then max |difference|.
+Hidden = `prompt_embeds` over the prompt's tokens (all 49 layers; |values| reach 3000–3400). Video / audio = the
+connector outputs over all 1024 rows (registers included; |values| reach 16–23). "Handed across" = real tensors
+crossing frameworks: the MLX encoder's `prompt_embeds` through **torch's** connectors, and torch's `prompt_embeds`
+through the **MLX** connectors (`ConnectorsShim`).
+
+| quant | prompt (tokens) | hidden | video | audio | MLX encoder → torch connectors, video | torch encoder → MLX connectors, video / audio |
+|---|---|---|---|---|---|---|
+| bf16 | empty (0) | — | 0.9967 / 0.99999 / 0.50 | 0.9996 / 0.99999 / 0.25 | 1 / 1 / 0 | 0.9967 · 0.9996 |
+| bf16 | neutral (16) | 1.0000 / 1.00000 / 16 | 0.9947 / 0.99998 / 1.69 | 0.9858 / 0.99998 / 1.56 | 0.9951 / 0.99999 | 0.9940 · 0.9989 |
+| bf16 | ferry (51) | 0.9999 / 0.99999 / 32 | 0.9997 / 0.99999 / 0.50 | 0.9991 / 0.99999 / 0.47 | 0.9999 / 1.00000 | 0.9994 · 0.9999 |
+| bf16 | dialogue (53) | 1.0000 / 1.00000 / 16 | 0.9982 / 0.99999 / 0.88 | 0.9902 / 0.99998 / 1.59 | 0.9998 / 0.99999 | 0.9997 · 0.9946 |
+| bf16 | long (169) | 0.9954 / 0.99996 / 75 | 0.9973 / 0.99998 / 1.00 | 0.9944 / 0.99997 / 0.90 | 0.9974 / 0.99998 | 0.9997 · 0.9982 |
+| **q8** | empty (0) | — | 0.9977 / 0.99998 / 0.58 | 0.9996 / 0.99999 / 0.31 | 1 / 1 / 0 | 0.9977 · 0.9996 |
+| **q8** | neutral (16) | 1.0000 / 0.99999 / 16 | 0.9964 / 0.99999 / 0.77 | 0.9873 / 0.99997 / 1.50 | 0.9999 / 1.00000 | 0.9974 · 0.9935 |
+| **q8** | ferry (51) | 0.9996 / 0.99998 / 32 | 0.9997 / 0.99999 / 0.53 | 0.9987 / 0.99999 / 0.67 | 0.9999 / 0.99999 | 0.9997 · 0.9995 |
+| **q8** | dialogue (53) | 0.9999 / 0.99999 / 16 | 0.9992 / 0.99999 / 0.48 | 0.9964 / 0.99998 / 1.06 | 0.9993 / 0.99999 | 0.9986 · 0.9997 |
+| **q8** | long (169) | 1.0000 / 0.99999 / 32 | 0.9956 / 0.99997 / 0.50 | 0.9878 / 0.99996 / 1.25 | 0.9956 / 0.99998 | 0.9995 · 0.9980 |
+| q4 | empty (0) | — | 0.9751 / 0.99993 / 1.13 | 0.9692 / 0.99984 / 3.00 | 1 / 1 / 0 | 0.9751 · 0.9692 |
+| q4 | neutral (16) | 0.9990 / 0.99957 / 96 | 0.9717 / 0.99982 / 4.63 | 0.8717 / 0.99948 / 3.53 | 0.9754 / 0.99988 | 0.9832 · 0.9631 |
+| q4 | ferry (51) | 0.9980 / 0.99955 / 80 | 0.9892 / 0.99985 / 0.94 | 0.9755 / 0.99979 / 2.56 | 0.9939 / 0.99989 | 0.9949 · 0.9807 |
+| q4 | dialogue (53) | 0.9990 / 0.99952 / 96 | **0.6778** / 0.99923 / 6.75 | 0.9595 / 0.99966 / 2.65 | **0.6849** / 0.99921 | 0.9914 · 0.9663 |
+| q4 | long (169) | 0.9930 / 0.99929 / 112 | **0.3690** / 0.99845 / 14.3 | 0.9181 / 0.99923 / 3.88 | **0.4121** / 0.99853 | 0.9931 · 0.9925 |
+
+q8 from the exported files is bit-identical to q8 quantized on arrival (and q4 likewise). The tiny-model tests
+(`tests/test_mlx_video_text.py`, random weights, CPU, both against transformers' `Gemma4UnifiedTextModel` and
+diffusers' `LTX2TextConnectors`) pass at cos > 0.999 for bf16.
+
+What it says:
+
+- **The port is right.** bf16 and q8 land within bf16 rounding of torch: mean per-token cosine ≥ 0.99996 everywhere,
+  the worst single row ≥ 0.986 (an audio register row), max |difference| ≤ 1.7 on values up to 23. The empty prompt
+  through torch's connectors is bit-identical (the encoder's output is all padding there), so the remaining rows are
+  the connectors' own bf16 rounding between Metal kernels; the hand-across columns split the error: encoder → 0.9956
+  worst row, connectors → 0.9935 worst row at q8.
+- **8-bit costs nothing measurable** (q8 is as close to torch as MLX bf16; on two prompts closer).
+- **4-bit is not good enough for the encoder:** most tokens are fine (mean 0.9985–0.9999), but single tokens of the
+  longer prompts come out far off after the connectors (video cos 0.37 and 0.68), and the error comes from the
+  encoder (torch's connectors on q4 hidden states give the same rows; MLX q4 connectors on torch hidden states keep
+  every row ≥ 0.96, mean ≥ 0.9998). Use q8 for both; q4 connectors would save 1.4 GB but are not needed for memory.
+
+### Memory and time
+
+Process physical footprint, sampled every 0.1 s, first encode of a fresh process (later encodes in the same process
+overlap the previous one's freed Metal memory, which macOS takes back within ~3 s: 3.97 GB right after an encode,
+0.37 GB three seconds later). Time per prompt with the files in the page cache (256 GB Mac); the first encode of a
+run read cold took 22–32 s from the USB models drive.
+
+| Path | Encoder step peak | of which MLX (peak) | Encode s / prompt | Read per encode | Note |
+|---|---|---|---|---|---|
+| torch, app full path (MPS, resident) | 34.5 GB | — | 0.56 (+ load 4.1) | 28 GB once (load) | today's full path |
+| torch, app low-memory path | not measured alone (whole job 18.2 GB, LOW_MEMORY.md) | — | — | ~28 GB per encode, 2 per Best clip | today's small-Mac path |
+| MLX bf16, streamed from the installed files | 7.2 GB | 6.3 GB | 4.4–4.9 | 26.7 GB | exact |
+| **MLX q8, installed files, quantized on arrival** | **5.8 GB** | 4.7 GB | 4.4–4.8 | 26.7 GB | no extra disk |
+| **MLX q8, exported layer files** | **5.8 GB** | 4.7 GB | **1.9–2.0** | 16.7 GB | +10.8 GB on disk |
+| MLX q4, installed files | 4.4 GB | 3.3 GB | 4.6–5.9 | 26.7 GB | encoder too lossy |
+| MLX q4, exported layer files | 4.5 GB | 3.3 GB | 1.7–1.9 | 11.6 GB | encoder too lossy |
+
+- **Target met:** the encoder step peaks at **5.8 GB at 8-bit** (< 8 GB), including torch and the tokenizer in the
+  process. Split: the streamed encoder stage alone peaks at 2.2 GB (q8); the connectors are the larger part (3.1 GB
+  at q8 + one bf16 part, 1.4 GB, while it is quantized). Writing pre-quantized connector files too would take the
+  step to ~4.4 GB and save 2.8 GB of reads; not needed for the 8 GB target.
+- **Time:** per prompt 2 s (exported q8) / 4.5 s (on the fly) on this Mac, against 0.56 s + 4 s load for torch
+  resident (34.5 GB) — and the app's two-stage Best encodes the same prompt twice on torch, once here. The cost is
+  reading: 16.7 GB (exported q8) / 26.7 GB per encode; at a 3 GB/s internal SSD that is ~6 / ~9 s, from a 1 GB/s USB
+  drive ~17 / ~27 s. A 16 GB Mac's smaller GPU barely matters here (the prompt is ≤ ~200 tokens; reads dominate).
+- Exports: 4 s (q8) and 3 s (q4) from the page cache; peak 2.0 / 1.7 GB.
+
+### What is left for wiring (`ltx_video.py`, another workflow's file)
+
+1. Before the transformer loads: `out = text.encode(snapshot, [video_prompt(prompt)], "q8", folder)` once per clip
+   (Fast and Best reuse it), then give the freed Metal memory ~3 s or check the footprint before loading the
+   transformer.
+2. Build the pipeline with `text_encoder=None, connectors=None` (no torch Gemma ever loads), pass
+   `prompt_embeds` / `prompt_attention_mask` placeholders and a connectors stand-in that returns `out` (the pipeline
+   calls `self.connectors(...)` unconditionally; unguided, so no negative prompt is encoded). Or keep the pipeline's
+   own path: `prompt_embeds()` + `ConnectorsShim`.
+3. **Image to video: pass `image_crf=18` explicitly.** diffusers picks the start frame's re-compression from
+   `self.text_encoder`'s config (Gemma-4 → CRF 18); with `text_encoder=None` it silently falls back to CRF 33.
+4. Exported encoder layers (10.8 GB) next to the transformer's block files on the models drive, rebuilt when the
+   model updates; or quantize on arrival (no disk, 4.5 s).
+5. Memory numbers for `models.py` / `memory.py` (text step 5.8 GB at q8) and progress / cancel between layers.
+
+### Risks
+
+- **Pinned upstream code:** the Gemma-4 tower is ltx-core-mlx's port (commit fb838fb); a transformers or diffusers
+  update that changes Gemma-4 / connector semantics would not show up here. The tiny tests catch structure drift
+  against the installed transformers 5.24.1 / diffusers 0.43, and the key checks fail loudly on renamed weights.
+- **4-bit** encoder is not usable (single tokens off); only q8 / bf16 should ship.
+- **Freed Metal memory comes back with a ~3 s lag:** loading the transformer at once after `encode` can briefly add
+  up to ~4 GB on top of it.
+- **Reads:** 16.7–26.7 GB per clip; on a slow USB models drive this is the dominant cost (17–27 s). Kept in the page
+  cache on big Macs only.
+- `MLXUnits`' read-ahead wraps to layer 0 after the last layer (one wasted 0.45 GB read per on-the-fly encode; noted
+  in the code).
+- Not measured: a real 16 / 24 GB Mac (drive-bound reads, swap), and the encode inside a full MLX clip.
+
 ## Files and clean-up
 
 The experiment wrote only to the scratchpad: captured inputs (35 MB), clips and logs. The temporary pre-quantized
 block files (10 + 11 + 19 GB on the internal SSD) were deleted after the runs. The installed model was only read.
+Step 2 · text likewise: reference and MLX outputs (~1 GB) and the exported encoder layers (10.8 + 5.7 GB) in the
+scratchpad, deleted after the runs.
