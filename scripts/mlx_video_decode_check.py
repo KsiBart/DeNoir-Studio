@@ -1,5 +1,6 @@
 """MLX decoders vs the app's torch decoders on the same latents (docs/MLX_VIDEO.md, "Step 2 · decode"). Not part of
-the app. One phase per process, so each peak is that phase's own; GPU phases through scripts/mlx_video_run.sh.
+the app. One phase per process, so each peak is that phase's own; GPU phases through
+SCRIPT=mlx_video_decode_check.py scripts/mlx_video_run.sh <phase> <peak_gb> [--secs 15].
 
   prep     torch: latents from a clip the app made (VAE + audio VAE encoders): 5 s and 15 s at 1280x704, 5 s at 640x352
   torch    torch: the app's decode (tiled, framewise), audio VAE + vocoder, upsampler; outputs kept for compare
