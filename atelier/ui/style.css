@@ -1070,6 +1070,7 @@ nav a.downloading::after { content: ""; position: absolute; right: 12px; top: 50
 .make-row { display: flex; flex-direction: column; gap: 8px; }
 .make-why { margin: 0; text-align: center; font-size: 12.5px; color: var(--muted); }
 .make-why:empty { display: none; }
+.nowrap { white-space: nowrap; }
 .ic-stop { color: var(--err); }
 .ic-stop rect { fill: currentColor; }
 
@@ -1348,7 +1349,8 @@ nav a .nav-count:empty { display: none; }
 /* ── Video (ux2 board 2): Generate video pinned under the settings, the Clip group, a small start-image slot, the run's
    card and draft frame, one result toolbar row, the Mac-style player. Scoped to this screen. ── */
 .controls.pinned { padding: 0; overflow: hidden; gap: 0; }
-.composer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 22px 20px; display: flex; flex-direction: column; gap: 18px; }
+.composer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 22px 36px; display: flex; flex-direction: column; gap: 18px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); } /* a 24 px fade over the pinned Generate: a row it cuts reads as scrollable; the bottom inset lets the last row clear it */
 .composer-foot { padding: 14px 22px 18px; border-top: 1px solid var(--border); background: var(--bg); }
 .vcomposer header .sub { margin: 4px 0 0; }
 .vform { display: flex; flex-direction: column; gap: 18px; }

@@ -263,7 +263,7 @@ export function videoView() {
     const clips = clipsOf(form.seconds, form.fps).length; // a long video says how it is made
     why.replaceChildren(empty ? `No prompt: the photo moves ${chipped ? "as Camera and Motion say" : "naturally"} · ` : "",
       `${form.seconds} s${clips > 1 ? `, ${clips} clips joined` : ""} · ${form.ratio || shapeOf(form)} · ${busy || cont || empty || clips > 1 ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
-      h("b", {}, about(estimate(form.fast))), cont ? " · continues a clip" : busy ? ` · ${busy}` : lowMemory() ? " on this Mac · low-memory mode" : " on this Mac");
+      h("b", {}, about(estimate(form.fast))), ...(cont ? [" · continues a clip"] : busy ? [` · ${busy}`] : lowMemory() ? [" · ", h("span", { class: "nowrap" }, "Low-memory mode")] : [])); // the server is this Mac: no "on this Mac" (r4 #11)
   };
 
   // a segmented control: one tab stop, arrows move, ↩ / Space pick

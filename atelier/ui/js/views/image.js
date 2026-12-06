@@ -78,7 +78,7 @@ export function imageView() {
     const n = form.count || 1, queued = queueLine();
     const shape = edit ? "the photo's shape" : form.ratio || `${form.width}×${form.height}`;
     why.replaceChildren(h("b", {}, `${n} ${n === 1 ? "image" : "images"}`), ` · ${shape} · `,
-      ...(queued ? [queued] : [edit ? "" : `${form.width}×${form.height} · `, h("b", {}, about(estimate())), lowMemory() ? " on this Mac · low-memory mode" : " on this Mac"]));
+      ...(queued ? [queued] : [edit ? "" : `${form.width}×${form.height} · `, h("b", {}, about(estimate())), lowMemory() && [" · ", h("span", { class: "nowrap" }, "Low-memory mode")]].filter(Boolean).flat()));
   };
   go.addEventListener("make-ready", showFoot);
 
