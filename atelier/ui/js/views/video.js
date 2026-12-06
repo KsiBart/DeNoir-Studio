@@ -324,7 +324,7 @@ export function videoView() {
     const model = !ready && clipsShown && state.models.find((x) => x.kind === "video");
     const av = form.avatars?.length ? teamNames(form.avatars) : "";
     const prompt = h("textarea", { "data-k": "prompt", "aria-label": "Prompt", placeholder: av ? `Where ${av} ${form.avatars.length > 1 ? "are" : "is"} and what happens: "${form.avatars.length > 1 ? "they walk along the shore at sunset, talking" : "walks along the shore at sunset, waves, wind"}"…` : form.image ? "Optional: what happens in the picture, the camera, sounds. Leave it empty and the photo moves naturally." : "Describe the scene, the motion and the camera. Mention sounds and speech too." }, form.prompt);
-    prompt.oninput = () => { const was = !form.prompt.trim(); form.prompt = prompt.value; if (was !== !form.prompt.trim()) showFoot(); };
+    prompt.oninput = () => { const was = !form.prompt.trim(); form.prompt = prompt.value; if (was !== !form.prompt.trim()) showFoot(); enh.refresh(); };
     prompt.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go.click(); }; // a handler that returns false cancels the key
     const neg = h("input", { type: "text", placeholder: "Things to avoid (optional)", value: form.negative_prompt, "aria-label": "Things to avoid" });
     neg.oninput = () => (form.negative_prompt = neg.value);
@@ -351,7 +351,7 @@ export function videoView() {
       model && (missingTop ??= missingModel({ screen: "Video", model, text: "Your clips stay here. Install the model again to make new ones." })),
       h("div", { class: "vform", inert: !ready, "aria-disabled": String(!ready) },
         ready && modelPicker("video", Object.assign(form, { onModel: build })),
-        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), !setting("prompt_helper") && chipRows(), promptChips("video", form, SIZES, build, { style: false })),
+        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), enh.note, enh.card, !setting("prompt_helper") && chipRows(), promptChips("video", form, SIZES, build, { style: false })),
         h("div", { class: "field" }, h("label", {}, "Start image", h("span", { class: "opt" }, "optional")), startImage(pickImage)),
         people,
         h("div", { class: "field clip" }, h("label", {}, "Clip"),
@@ -417,7 +417,6 @@ export function videoView() {
     onReuse: reuse,
     actions: clipActions,
     cleanup: () => { off(); recent.cleanup(); enh.cleanup(); },
-    overlay: enh.card,
     onInput: (p) => {  // a start image from another screen keeps its own shape
       Object.assign(form, { image: p.image, aspect: p.aspect, from: null });
       original();

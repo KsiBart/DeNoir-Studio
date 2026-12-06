@@ -66,7 +66,8 @@ export function imageView() {
   const recent = recentPanel("image", form, SIZES, { reuse, rebuild: () => build(),
     settings: () => ({ width: form.width, height: form.height, count: form.count, steps: form.steps, guidance: form.guidance, style: form.style || null }) });
   const ready = () => installed().length > 0;
-  const enh = enhancer("image", { get: () => form.prompt, model: () => form.model, hidden: () => !!form.edit_image || !ready(),
+  const enh = enhancer("image", { get: () => form.prompt, model: () => form.model, hidden: () => !ready(),
+    off: () => (form.edit_image ? "Works on new pictures, not edits" : ""), // shown with its reason, never gone without a word (R4 #81)
     set: (text) => { form.prompt = text; build(); controls.querySelector("textarea")?.focus(); } });
 
   // the line under Generate: what a click makes and about how long, its place in the queue, or why it is off
@@ -138,8 +139,8 @@ export function imageView() {
     const edit = !!form.edit_image; // with a photo to edit the prompt is an instruction and the job edits that photo
     const many = form.avatars?.length > 1;
     const prompt = h("textarea", { "data-k": "prompt", "aria-label": edit ? "What to change" : av ? "Scene" : "Prompt", placeholder: edit && av ? `Put ${av} into the photo: "${many ? "they sit on the bench, talking" : "sitting on the bench, reading"}"…`
-      : edit ? "Change her jacket to a red raincoat…" : many ? `${av} play chess in a café, autumn light…` : av ? "On a beach at sunset, white linen shirt, waist-up…" : "A cinematic portrait of…" }, form.prompt);
-    prompt.oninput = () => { form.prompt = prompt.value; showFoot(); };
+      : edit ? "Say what to change, e.g. make it dusk…" : many ? `${av} play chess in a café, autumn light…` : av ? "On a beach at sunset, white linen shirt, waist-up…" : "A cinematic portrait of…" }, form.prompt);
+    prompt.oninput = () => { form.prompt = prompt.value; showFoot(); enh.refresh(); };
     prompt.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go.click(); }; // a handler that returns false cancels the key
     const neg = h("input", { type: "text", placeholder: "Things to avoid (optional)", value: form.negative_prompt, "aria-label": "Things to avoid" });
     neg.oninput = () => (form.negative_prompt = neg.value);
@@ -169,6 +170,7 @@ export function imageView() {
         })),
       avatarPicker(form, build),
       h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, edit ? "What to change" : av ? "Scene" : "Prompt"), enh.button), withPeople(form, prompt),
+        enh.note, enh.card, // the helper's card opens here, under the prompt it changes, never over the picture (R4 #31)
         !edit && promptChips("image", form, SIZES, build, { tries: !av })),
       h("div", { class: "field" }, h("label", {}, av ? "Into a photo" : "Start from a photo", !(form.edit_image || form.image) && h("span", { class: "opt" }, "optional")), photoWell(av)),
       h("div", { class: "field clip" },
@@ -221,7 +223,6 @@ export function imageView() {
   const root = studio("image", controls, {
     onReuse: reuse,
     cleanup: () => { off(); watch.disconnect(); sized.disconnect(); recent.cleanup(); enh.cleanup(); },
-    overlay: enh.card,
     onInput: (p) => { // Refine in Image (the photo well in Redraw it) or Edit in Image (the result as the photo to edit)
       restore(form, { edit_image: null, avatars: [], ...p }, SIZES); measure(build); build();
       if (p.edit_image) setTimeout(() => controls.querySelector("textarea")?.focus()); // once on screen: type what to change

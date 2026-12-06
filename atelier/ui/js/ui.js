@@ -152,6 +152,8 @@ export function galleryLink(onPick, { video = false, max = 1, label = "Gallery�
   return h("button", { type: "button", class: cls, "aria-haspopup": "dialog", onclick: async () => { const names = await pickFromGallery({ video, max }); if (names.length) onPick(names); } }, label);
 }
 
+const pickedJobs = new Map(); // upload name -> the result it was copied from, so a slot can name it ("Pick · Today 15:18")
+export const pickedFrom = (name) => pickedJobs.get(name);
 // The picker sheet (board "Pick from Gallery"): the Gallery's tiles, arrows move, ↩ or a click picks (with `max` > 1
 // they toggle and the button adds them), esc closes. The pick is copied server-side (POST /api/jobs/{id}/use): the
 // slot gets an ordinary upload name, as if the file had been dropped. Resolves to [] when closed.
@@ -171,7 +173,7 @@ export function pickFromGallery({ video = false, max = 1 } = {}) {
     const use = async (list) => {
       if (busy || !list.length) return;
       busy = true; dlg.classList.add("busy"); sync();
-      try { end(await Promise.all(list.map((x) => api.useResult(x.j.id, x.i).then((r) => r.name)))); }
+      try { end(await Promise.all(list.map((x) => api.useResult(x.j.id, x.i).then((r) => (pickedJobs.set(r.name, x.j), r.name))))); }
       catch (e) { busy = false; dlg.classList.remove("busy"); sync(); toast(e.message, true); }
     };
     const choose = (x) => {

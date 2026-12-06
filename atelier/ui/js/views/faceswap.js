@@ -1,6 +1,6 @@
 import { api, jobsOf, state, subscribe } from "../store.js";
-import { button, fmt, icon, kindLabel, makeRow, missingModel, modelName, openMenu, stopButton, timeLeft, waitingIndex } from "../kit.js";
-import { duration, h, hasGallery, isVideo, lightbox, mediaUrl, pct, pickFromGallery, toast } from "../ui.js";
+import { button, fmt, icon, kindLabel, makeRow, missingModel, modelName, openMenu, stopButton, switchRow, timeLeft, waitingIndex } from "../kit.js";
+import { duration, h, hasGallery, isVideo, lightbox, mediaUrl, pct, pickedFrom, pickFromGallery, toast } from "../ui.js";
 import { openQueue } from "./queue.js";
 import { ago, generate, modelPicker, restore, studio } from "./studio.js";
 
@@ -15,7 +15,6 @@ const CHEVRONS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6-5 6 
 const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 const SWAP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>';
 
-const size = (b) => fmt.bytes(b);
 
 // The face check (GET /api/uploads/{name}/faces, FaceFusion's own detector): upload name -> null while it runs, then
 // {checked, video, faces, box, sampled}. Uploads never change, so each is checked once.
@@ -72,26 +71,32 @@ function pickCard({ label, key, accept, empty }) {
   input.onchange = () => take(input.files[0]);
   const thumb = h("button", { type: "button", class: "fs-thumb", "data-k": `${key}-pick`, "aria-label": `${form[key] ? "Change" : "Choose"} the ${label.toLowerCase()}`, onclick: choose });
   const name = h("span", { class: "fs-name" });
-  const show = (url, video, text, meta) => {
-    thumb.replaceChildren(video ? h("video", { src: `${url}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }) : h("img", { src: url, alt: "" }));
-    name.replaceChildren(text, meta ? h("small", {}, meta) : "");
+  // the meta line in no-break parts: "Photo · 768×571", never "Photo · / 768×571"; pixels on both cards (R4 #82)
+  const show = (url, video, text, kind) => {
+    const pic = video ? h("video", { src: `${url}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }) : h("img", { src: url, alt: "" });
+    thumb.replaceChildren(pic);
+    const px = h("span", { class: "nw" });
+    name.replaceChildren(text, kind ? h("small", {}, h("span", { class: "nw" }, kind), px) : "");
     name.title = text; // a long file name is cut short beside Change
+    const put = (w, hh) => { if (w) px.textContent = ` · ${w}×${hh}`; };
+    if (video) pic.addEventListener("loadedmetadata", () => put(pic.videoWidth, pic.videoHeight), { once: true });
+    else if (pic.complete && pic.naturalWidth) put(pic.naturalWidth, pic.naturalHeight);
+    else pic.addEventListener("load", () => put(pic.naturalWidth, pic.naturalHeight), { once: true });
   };
   const n = form[key];
-  if (n) show(`/uploads/${encodeURIComponent(n)}`, isVideo(n), nameOf(n) || `Your ${kindOf(n).toLowerCase()}`, [kindOf(n), names[n]?.size && size(names[n].size)].filter(Boolean).join(" · "));
+  if (n) show(`/uploads/${encodeURIComponent(n)}`, isVideo(n), nameOf(n) || `Your ${kindOf(n).toLowerCase()}`, kindOf(n));
   else {
     thumb.append(h("span", { class: "fs-empty" }, icon("plus"), h("span", {}, empty), h("small", {}, "Drop a file or click")));
     name.append("Nothing chosen");
     name.classList.add("none");
   }
-  const im = n && key === "target" && !names[n]?.size && thumb.querySelector("img"); // "Photo · 1360×768": the size it keeps
-  if (im) im.addEventListener("load", () => { const m = name.querySelector("small"); if (m) m.textContent = `Photo · ${im.naturalWidth}×${im.naturalHeight}`; }, { once: true });
   const c = n && checks.get(n), said = n && verdict(key, n);
   if (key === "target" && c?.box && c.faces > 0 && thumb.firstChild?.tagName === "IMG") thumb.append(faceBox(thumb.firstChild, c.box));
   // a result instead of a file (the target may be one of your videos too): "Gallery…" while empty, in Change's menu after
   const video = key === "target", fromGallery = hasGallery(video) && (async () => {
     const [g] = await pickFromGallery({ video });
-    if (g) { names[g] = { label: "From the Gallery" }; form[key] = g; build(); }
+    const from = g && pickedFrom(g); // named after the result it came from: "Pick · Today 15:18", not "Your face" (R4 #82)
+    if (g) { names[g] = { label: `Pick · ${fmt.date(from ? from.finished || from.created : Date.now() / 1000).replace(",", "")}` }; form[key] = g; build(); }
   });
   const gallery = !n && fromGallery && h("button", { type: "button", class: "fs-link", "data-k": `${key}-gallery`, "aria-haspopup": "dialog",
     "aria-label": `Pick the ${label.toLowerCase()} from the Gallery`, onclick: fromGallery }, "Gallery…");
@@ -219,8 +224,9 @@ function build() {
   check(form.source);
   check(form.target);
   const back = document.activeElement?.dataset?.k; // a rebuild keeps keyboard focus on the same control
-  const enhance = h("input", { type: "checkbox", checked: form.enhance, "data-k": "enhance" });
-  enhance.onchange = () => { form.enhance = enhance.checked; reason(); };
+  const enhance = switchRow({ label: "Enhance face detail", effect: "Sharper skin and eyes, about 5 s more", checked: form.enhance, key: "enhance",
+    onChange: (on) => { form.enhance = on; reason(); } }); // an on/off option is a switch row (R2, R4 #83)
+  enhance.input.dataset.k = "enhance";
   const flip = !form.source && !form.target ? "Add a face or a target first" : isVideo(form.target || "") ? "A video can't be the face" : "";
   controls.replaceChildren(...[
     h("h1", {}, "Face Swap"),
@@ -233,7 +239,7 @@ function build() {
         onclick: () => { [form.source, form.target] = [form.target, form.source]; build(); } }),
       pickCard({ label: "Target", key: "target", accept: "image/*,video/*", empty: "A photo or video" })),
     examples(),
-    h("label", { class: "fs-toggle" }, enhance, h("span", {}, "Enhance face detail", h("small", {}, "Sharper skin and eyes, about 5 s more"))),
+    enhance,
     goRow,
   ].filter(Boolean));
   reason();
@@ -309,14 +315,11 @@ function caption(job, index) {
   return [who, modelName(job.model), dims(job.outputs[index]), duration(job)].filter(Boolean);
 }
 
-// A strip tile: the face used, "Man, 20s → Hiker" and when, under the picture
+// A strip tile: the shared tile (its age at the bottom), with the face used as a small badge; the names in its label (R4 #83)
 function tile(j) {
   const p = j.params, busy = j.state === "running" || j.state === "queued";
-  const from = fromOf(p), into = intoOf(p);
-  const age = ago(j.finished || j.created), when = busy ? (j.state === "queued" ? "Waiting…" : "Swapping…") : age === "now" ? "Just now" : `${age} ago`;
-  return { label: `${from} into ${into} · ${when}`, info: [
-    !busy && p.source && h("img", { class: "fs-face", src: upload(p.source), alt: "", onerror: (e) => e.target.remove() }),
-    h("span", { class: "fs-cap" }, busy ? h("b", {}, when) : [h("b", {}, from), ` → ${into}`, h("br"), when])] };
+  const age = ago(j.finished || j.created), when = busy ? (j.state === "queued" ? "waiting" : "swapping") : age === "now" ? "just now" : `${age} ago`;
+  return { label: `${fromOf(p)} into ${intoOf(p)} · ${when}`, info: [!busy && p.source && h("img", { class: "fs-face", src: upload(p.source), alt: "", onerror: (e) => e.target.remove() })] };
 }
 
 // A stopped swap's way out on its error card (UX rule R2 "Failures"): pick another target, or another face
@@ -362,27 +365,21 @@ function place(job) {
   return { n: waitingIndex(job), after: last ? `after ${kindLabel(last.kind)}${of}` : "", left }; // n: among the waiting jobs only
 }
 
-// The stage while a swap runs or waits: the target dimmed, face → target, the progress and Stop inside the picture
+// The stage while a swap runs or waits: the target dimmed, face → target; the progress and Stop sit in the row under it (R4 #31)
 const busyEls = new Map(); // job id -> {el, update}: kept across redraws so the pictures don't flicker
 function busy(job) {
   let v = busyEls.get(job.id);
   if (!v) {
     const p = job.params, video = isVideo(p.target || "");
     const pic = (cls) => video ? h("video", { class: cls, src: `${upload(p.target)}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }) : h("img", { class: cls, src: upload(p.target), alt: "" });
-    const title = h("b", { class: "fs-busy-title" }), fill = h("i"), bar = h("div", { class: "fs-busy-bar" }, fill);
-    const left = h("span"), right = h("span"), slot = h("span", { style: "display:contents" });
+    const title = h("b", { class: "fs-busy-title" });
     const el = h("div", { class: "fs-busy", role: "status" }, pic("result fs-busy-bg"),
       h("div", { class: "fs-busy-over" },
         h("div", { class: "fs-busy-pair", "aria-hidden": "true" }, h("img", { class: "fs-busy-face", src: upload(p.source), alt: "" }), h("span", { html: ARROW }), pic("fs-busy-target")),
-        title, bar, h("div", { class: "fs-busy-meta" }, left, right), slot));
+        title));
     v = { el, update: (j) => {
-      const waiting = j.state === "queued", at = waiting ? place(j) : null;
+      const waiting = j.state === "queued";
       title.textContent = `${waiting ? "Waiting to swap" : "Swapping"} ${swapName(j.params)}`;
-      bar.hidden = waiting;
-      fill.style.width = pct(j.progress || 0);
-      left.textContent = waiting ? [`Waiting #${at.n}`, at.after].filter(Boolean).join(" · ") : j.stage || "Starting";
-      right.textContent = waiting ? at.left : timeLeft(j).replace(/^~/, "about ");
-      if (slot.dataset.state !== j.state) { slot.dataset.state = j.state; slot.replaceChildren(stop(j, "fs-stop")); }
     } };
     busyEls.set(job.id, v);
   }
@@ -390,17 +387,18 @@ function busy(job) {
   return v.el;
 }
 
-// Under the picture: the next swap in line (or the one running while you look at an older result), never over it
-function line({ sel, running, waiting }) {
+// Under the picture: the swap on the stage, else the one running while you look at an older result, never over it
+function line({ sel, running }) {
   const onStage = sel && !sel.outputs.length && (sel.state === "running" || sel.state === "queued");
-  const job = onStage ? waiting.filter((j) => j.id !== sel.id).at(-1) : running;
+  const job = onStage ? sel : running;
   if (!job) return null;
   const at = job.state === "queued" ? place(job) : null;
-  const text = at ? [h("b", {}, `Next swap · Waiting #${at.n}`), h("span", { class: "fs-line-meta" }, [at.after, at.left].filter(Boolean).join(" · "))]
+  const text = at ? [h("b", {}, `Swap · Waiting #${at.n}`), h("span", { class: "fs-line-meta" }, [at.after, at.left].filter(Boolean).join(" · "))]
     : [h("b", {}, `Swapping ${swapName(job.params)}`), h("span", { class: "fs-line-meta" }, [pct(job.progress || 0), timeLeft(job)].filter(Boolean).join(" · "))];
   return h("div", { class: "fs-line", role: "status" }, h("i", { class: `fs-dot${at ? "" : " run"}`, "aria-hidden": "true" }), text, h("span", { class: "grow" }),
     button("quiet", "Queue", { compact: true, title: "Open the queue: reorder or stop jobs", onClick: () => openQueue(), attrs: { "data-act": "fs-queue" } }),
-    stop(job, "fs-line-stop"));
+    stop(job, "fs-line-stop"),
+    !at && h("span", { class: "fs-line-bar", "aria-hidden": "true" }, h("i", { style: `width:${pct(job.progress || 0)}` }))); // the bar Image's row has
 }
 
 // Before/after on a picture result: the target as it was under the result, a handle to drag (or arrow keys).

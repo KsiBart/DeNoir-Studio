@@ -3,13 +3,14 @@
 // canvas: yours, unchanged, beside the helper's version with the words it added underlined. Only "Use enhanced" (⌘↩)
 // writes into the prompt box, with Undo; Keep mine (Esc) and every failure leave the box as it was.
 //
-//   enhancer(kind, {get, set, model, hidden}) -> {button, card, refresh, cleanup}
+//   enhancer(kind, {get, set, model, hidden, off}) -> {button, card, note, refresh, cleanup}
 //     get() the prompt in the box; set(text) puts text in the box (and focuses it); model() the model id the prompt is
-//     for; hidden() true where enhancing makes no sense (an edit instruction). button goes on the label row, card into
-//     studio's `overlay`; call refresh() after each rebuild and cleanup() when the screen closes.
+//     for; hidden() true where there is nothing to enhance with (no model); off() a reason the button is disabled ("" when
+//     it isn't, e.g. an edit instruction). button (with its reason) goes on the label row; note and card go in the
+//     composer under the prompt (R4 #31, #34); call refresh() after each rebuild and on each keystroke, cleanup() at close.
 
 import { brandName, setting, subscribe } from "../store.js";
-import { button, icon, modelName, pill, rovingFocus } from "../kit.js";
+import { button, fmt, icon, modelName, pill, rovingFocus } from "../kit.js";
 import { h, toast } from "../ui.js";
 import { openSettings } from "./settings.js";
 
@@ -77,17 +78,26 @@ const STATES = {
   error: { title: "The helper's answer can't be used", pill: ["Error", "err"], acts: ["again", "settings"] },
 };
 
-export function enhancer(kind, { get, set, model, hidden = () => false }) {
+export function enhancer(kind, { get, set, model, hidden = () => false, off = () => "" }) {
   const btn = button("quiet", "Enhance", { icon: "sparkle", compact: true, cls: "bt-enhance", title: "Rewrite the prompt with the prompt helper (⌘E)",
     attrs: { "aria-keyshortcuts": "Meta+E" }, onClick: () => run() });
+  const why = h("small", { class: "enh-why", id: `enh-why-${kind}` }); // a disabled Enhance says why, beside it (R2)
+  btn.setAttribute("aria-describedby", why.id);
+  const wrap = h("span", { class: "enh-wrap" }, why, btn);
+  const note = h("p", { class: "enh-inline", role: "status", "aria-live": "polite" }); // a passing note under the prompt, not a toast (R4 #34)
+  let noteTimer = null;
+  const say = (text) => { note.textContent = text; clearTimeout(noteTimer); noteTimer = setTimeout(() => (note.textContent = ""), 4000); };
   const card = h("section", { class: "enh-card", hidden: true, "aria-label": "Prompt helper" });
   const said = h("span", { class: "sr-only", role: "status" }); // announces each new state once
   let ctrl = null, now = null, sent = "", tick = null; // the request in flight, what the card shows, the prompt sent
   let chipFocus = null; // the chip just picked, focused again after the card redraws
 
   const refresh = () => {
-    btn.hidden = !setting("prompt_helper") || hidden();
-    if (btn.hidden && !card.hidden) close(false);
+    btn.hidden = wrap.hidden = !setting("prompt_helper") || hidden();
+    const reason = off() || (get().trim().length > MAX_PROMPT ? `Over ${MAX_PROMPT} characters` : ""); // the helper is never asked
+    btn.disabled = !!reason;
+    why.textContent = reason;
+    if ((btn.hidden || reason) && !card.hidden) close(false);
   };
   const close = (refocus = true) => {
     ctrl?.abort();
@@ -104,15 +114,14 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
     set(text);
     toast("Enhanced prompt in the box", false, { label: "Undo", run: () => {
       if (get() === text) set(before);
-      else toast("You edited the prompt since, so Undo left it as it is", true); // never throw away what was typed after Use
+      else say("You edited the prompt since, so Undo left it as it is."); // never throw away what was typed after Use
     } });
   };
 
   async function run() {
-    if (btn.hidden) return;
+    if (btn.hidden || btn.disabled) return;
     const text = get().trim();
-    if (!text) return toast("Write a prompt first", true);
-    if (text.length > MAX_PROMPT) return toast(`The prompt is over ${MAX_PROMPT} characters: shorten it to enhance it`, true); // the helper is never asked
+    if (!text) return say("Write a prompt first, then Enhance rewrites it.");
     const focusIn = card.contains(document.activeElement) || document.activeElement === btn;
     ctrl?.abort();
     const me = (ctrl = new AbortController());
@@ -164,7 +173,7 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
     } else if (s.state === "done") {
       const words = s.enhanced.split(/\s+/).filter(Boolean).length;
       const kd = kind === "video" && keptDropped(sent, s.enhanced);
-      head = ["Enhanced prompt", !s.local && ["Remote", "warn"], [s.local && s.model, s.local ? "on this Mac" : hostOf(s.address), `${(s.ms / 1000).toFixed(1)} s`]];
+      head = ["Enhanced prompt", !s.local && ["Remote", "warn"], [s.local && s.model, s.local ? "on this Mac" : hostOf(s.address), fmt.duration(s.ms / 1000)]];
       body = h("div", { class: "enh-body" },
         (s.warnings || []).map((w) => h("p", { class: "enh-warn" }, icon("alert"), h("span", {}, w))),
         h("div", { class: "enh-cols" },
@@ -211,7 +220,7 @@ export function enhancer(kind, { get, set, model, hidden = () => false }) {
     }
   };
   document.addEventListener("keydown", keys, true);
-  const off = subscribe((w) => w === "settings" && refresh());
+  const unsub = subscribe((w) => w === "settings" && refresh());
   refresh();
-  return { button: btn, card, refresh, cleanup: () => { close(false); off(); document.removeEventListener("keydown", keys, true); } };
+  return { button: wrap, card, note, refresh, cleanup: () => { close(false); unsub(); clearTimeout(noteTimer); document.removeEventListener("keydown", keys, true); } };
 }

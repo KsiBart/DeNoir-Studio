@@ -199,7 +199,8 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
   liveImg.onload = () => liveImg.classList.add("ready");
   const stage = h("div", { class: "stage" });
   const bar = h("div", { class: "result-slot" }); // the result toolbar, under the picture
-  const notes = h("div", { class: "stage-notes" }); // the error card and the progress card
+  const notes = h("div", { class: "stage-notes" }); // the error card
+  const prog = h("div", { class: "prog-slot" }); // the progress row, under the picture on every screen, never over it (R4 #31)
   const strip = h("div", { class: "strip", role: "listbox", "aria-label": "Results", "aria-orientation": "horizontal" });
   strip.addEventListener("keydown", (e) => { // Quick Look: Space on a focused tile opens its result large (↩ still picks it); before rovingFocus's handler
     const j = e.key === " " && e.target.matches?.(".thumb") ? state.jobs.get(e.target.dataset.id) : null;
@@ -245,7 +246,7 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
     const running = [...active, ...waiting].find((j) => j.id === sel?.id) || active.at(-1) || waiting.at(-1); // a selected waiting tile gets its own card and Stop
     const n = slides(sel);
     const focused = document.activeElement;
-    const refocus = [notes, stage, bar].some((x) => x.contains(focused)) ? focused.dataset.act : strip.contains(focused) ? focused.dataset.id : null;
+    const refocus = [notes, prog, stage, bar].some((x) => x.contains(focused)) ? focused.dataset.act : strip.contains(focused) ? focused.dataset.id : null;
     const barFocus = bar.contains(focused) && (focused.getAttribute("aria-label") || focused.textContent); // a rebuilt toolbar (after Move to Trash) keeps keyboard focus
     stage.replaceChildren();
     let toolKey = null, busyShown = false;
@@ -316,11 +317,11 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
     const others = running && [...state.jobs.values()].filter((j) => j.state === "queued" && j.id !== running.id).length;
     notes.replaceChildren(...[
       failed && ((own) => withNote(errorCard(failed, { onDismiss: close(failed), onRetry: own ? null : retry(failed), extra: own || lighter(failed) }), look.errorNote?.(failed)))(failure?.(failed)),
-      running && !line && !slim && (look.progress?.(running, { others, position: waiting.length - waiting.indexOf(running) })
-        || progressCard(running, others, waiting.length - waiting.indexOf(running))),
     ].filter(Boolean));
+    prog.replaceChildren(...[running && !line && !slim && (look.progress?.(running, { others, position: waiting.length - waiting.indexOf(running) })
+      || progressCard(running, others, waiting.length - waiting.indexOf(running)))].filter(Boolean));
     (stage.querySelector("[data-notes]") || stage).append(notes);
-    if (refocus) [notes, stage, bar].map((x) => x.querySelector(`[data-act="${refocus}"]`)).find(Boolean)?.focus();
+    if (refocus) [notes, prog, stage, bar].map((x) => x.querySelector(`[data-act="${refocus}"]`)).find(Boolean)?.focus();
     strip.replaceChildren(
       ...jobs.slice(0, 40).flatMap((j) => {
         const busy = j.state === "running" || j.state === "queued";
@@ -386,8 +387,8 @@ export function studio(kind, controls, { onReuse, onInput, cleanup, look = {}, a
   render();
   const tick = setInterval(render, 60000); // the strip's "2 min" ages move on
   if (opened) onReuse?.(opened.job);
-  if (input) { onInput?.(input); toast("Result added as input"); }
-  const root = h("div", { class: `studio studio-${kind}` }, controls, h("section", { class: "canvas" }, stage, bar, strip, overlay));
+  if (input) onInput?.(input); // no toast: the photo well shows it (R4 #34)
+  const root = h("div", { class: `studio studio-${kind}` }, controls, h("section", { class: "canvas" }, stage, prog, bar, strip, overlay));
   root.cleanup = () => { off(); cleanup?.(); clearInterval(tick); document.removeEventListener("keydown", keys); };
   root.render = render; // a screen redraws after a change only it knows of (a run being removed, R2 V1)
   return root;

@@ -966,22 +966,10 @@ nav a.downloading::after { content: ""; position: absolute; right: 12px; top: 50
 .fs-studio .stage-notes { top: 20px; bottom: auto; left: 28px; right: 28px; width: auto; transform: none; }
 .fs-studio .stage:has(> .stage-notes .err-card) { padding-top: 156px; } /* a stopped swap's card sits above the previous result, not over it */
 .fs-controls :is(.fs-thumb, .fs-link, .fs-swap, .fs-ex, .fs-fold, .fs-toggle input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-/* strip: the picture, the face used on it, "Man, 20s → Hiker / Just now" under it */
-.fs-studio .strip { align-items: flex-start; gap: 12px; border-top: 1px solid var(--border); }
+/* strip: the shared tile (R4 #83), the face used as a small round badge at its top left */
+.fs-studio .strip { border-top: 1px solid var(--border); }
 .fs-studio .strip:empty { display: none; }
-.fs-studio .strip .thumb, .fs-studio .strip .thumb.sel { position: relative; display: grid; grid-template-rows: 68px auto; gap: 5px; width: auto; min-width: 92px; height: auto; padding: 0; border: 0; border-radius: 10px; background: none; overflow: visible; }
-.fs-studio .strip .thumb > img, .fs-studio .strip .thumb > video { width: 92px; height: 68px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); }
-.fs-studio .strip .thumb.sel > img, .fs-studio .strip .thumb.sel > video { border: 2px solid var(--accent); border-radius: 10px; }
-.fs-studio .strip .thumb .check { display: none; }
-.fs-studio .strip .thumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-.fs-studio .strip .thumb.pending { place-items: start; color: var(--muted); }
-.fs-studio .strip .thumb.pending::after { inset: 0 0 auto 0; height: 68px; border-radius: 10px; }
-.fs-studio .strip .thumb.pending > span:first-child { display: grid; place-items: center; width: 92px; height: 68px; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); font-size: 12px; }
-.fs-studio .strip .thumb .live { display: none; }
-.fs-studio .strip .thumb .fs-face { position: absolute; left: 5px; top: 43px; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--bg); object-fit: cover; }
-.fs-cap { font-size: 11px; line-height: 13px; color: var(--muted); white-space: nowrap; }
-.fs-cap b { color: var(--text); font-weight: 560; }
-.fs-studio .strip .thumb.pending .fs-cap { padding: 0; border-radius: 0; background: none; color: var(--muted); }
+.fs-studio .strip .thumb .fs-face { position: absolute; left: 6px; top: 6px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #fff; object-fit: cover; box-shadow: 0 1px 4px #0006; }
 /* a swap running or waiting: the target dimmed, face → target, progress and Stop inside the picture; the next one in a line under it */
 /* the result says what was swapped (R2 F2): face, "Woman, 30s → Rainy street", then model · size · time */
 .fs-studio .result-caption { display: flex; align-items: center; gap: 16px; min-height: 24px; font-size: 13px; }
@@ -1767,3 +1755,34 @@ dialog.av-view[open] { display: grid; grid-template-columns: minmax(0, 460px) mi
 .studio-video .result-bar:has(.lock-card) .result-caption { flex: 1 0 100%; }
 .studio-video .result-bar .lock-card { order: 1; }
 .studio-video .result-bar:has(.lock-card) .result-acts { order: 2; margin-left: auto; }
+/* R4 #31: one progress row under the picture on Image, Video and Face Swap (the Video card's steps sit inside it) */
+.prog-slot { padding: 0 28px 8px; }
+.prog-slot:empty { display: none; }
+.prog-slot .progress-card { box-shadow: none; backdrop-filter: none; background: var(--panel); padding: 10px 14px; }
+.prog-slot .vcard { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
+.prog-slot .vcard-head { grid-column: 1; }
+.prog-slot .vcard > .link-btn { grid-column: 2; grid-row: 1; }
+.prog-slot .vcard .vsteps { grid-column: 1 / -1; grid-auto-columns: max-content; gap: 22px; }
+.prog-slot .vcard .vstep .dot { width: 16px; height: 16px; }
+.prog-slot .vcard > .bar { grid-column: 1 / -1; }
+.fs-line { flex-wrap: wrap; }
+.fs-line-bar { flex: 1 0 100%; height: 4px; border-radius: 99px; background: var(--panel-2); overflow: hidden; }
+.fs-line-bar i { display: block; height: 100%; background: var(--accent-grad); transition: width .4s; }
+/* R4 #31, #34, #35, #81: the prompt helper's card opens in the composer under the prompt; a disabled Enhance says why;
+   passing notes stay under the prompt; with the card's ⌘↩ on screen, Generate's ⌘↩ hides */
+.controls .enh-card, .studio-video .controls .enh-card { position: static; order: 0; inset: auto; width: auto; max-width: none; max-height: none; margin: 8px 0 0; overflow: visible; box-shadow: 0 12px 30px -18px #000a; }
+.controls .enh-cols { grid-template-columns: minmax(0, 1fr); }
+.controls .enh-col + .enh-col { border-left: 0; border-top: 1px solid var(--border); }
+.controls .enh-foot { flex-wrap: wrap; }
+.controls .enh-chip-label { width: 56px; }
+.enh-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.enh-wrap[hidden] { display: none; }
+.enh-why { font-size: 12px; color: var(--muted); white-space: nowrap; text-transform: none; letter-spacing: 0; }
+.enh-why:empty { display: none; }
+.bt-enhance:disabled { opacity: .5; cursor: not-allowed; }
+.enh-inline { margin: 6px 0 0; font-size: 12.5px; line-height: 17px; color: var(--warn); }
+.enh-inline:empty { display: none; }
+.controls:has(.enh-card[data-state="done"]:not([hidden])) .go kbd { visibility: hidden; }
+.label-row { min-height: 28px; } /* the label keeps its gap above the field when Enhance hides (R4 #81) */
+.fs-name small .nw { white-space: nowrap; } /* R4 #82: "Photo · 768×571" breaks only between its parts */
+.fs-controls .switch-row { margin: 0; }
