@@ -377,6 +377,7 @@ input[type=password] { width: 100%; background: var(--panel-2); border: 1px soli
 .mon-job-why { color: var(--muted); font-size: 12.5px; line-height: 18px; margin-top: 4px; }
 .mon-job-why b { color: var(--err); font-weight: 600; }
 .mon-jobs .c-status .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.mon-jobs.no-acts col.c-acts { width: 0; } .mon-jobs.no-acts :is(th, td):last-child { display: none; }
 .mon-jobs .c-acts > div { display: flex; gap: 6px; justify-content: flex-end; min-height: 28px; }
 .mon-empty[hidden] { display: none; }
 .mon-empty .empty-state { display: grid; grid-template-columns: auto 1fr auto; column-gap: 14px; row-gap: 0; align-items: center; max-width: none; margin: 0; padding: 6px 10px 12px; text-align: left; }

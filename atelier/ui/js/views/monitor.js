@@ -421,6 +421,7 @@ function jobsCard() {
     const link = h("a", { href: "#gallery" }, "Gallery");
     side.replaceChildren(...(all.length > LIMIT ? [`Last ${LIMIT} · older ones are in `, link] : all.length ? [h("a", { href: "#gallery", class: "mon-link" }, "Show all in Gallery ›")] : []));
     body.replaceChildren(...list.map(row));
+    table.classList.toggle("no-acts", !body.querySelector(".c-acts :is(button, a)")); // no row with an action: the column gives its room back
     table.hidden = !all.length;
     empty.replaceChildren(...(all.length ? [] : [emptyState({ icon: CLOCK, title: "No jobs yet", text: "Jobs you start in Image, Video or Face Swap show here with their time and result.", actions: [{ label: "Make an image", href: "#image" }] })]));
     empty.hidden = !!all.length;
