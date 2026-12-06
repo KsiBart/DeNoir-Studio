@@ -1257,6 +1257,16 @@ def test_extend_validation_and_routing():
     assert ok.status_code == 200
     done = wait(ok.json()["id"])
     assert done["state"] == "done" and done["params"]["extend"] == {"shape": "9:16"}
+    # R4 #84: the picture's own prompt rides along for the result's caption ("Extended to 9:16 · from “…”")
+    kept = wait(job({**base, "extend": {"shape": "9:16"}, "source_prompt": "a red barn"}).json()["id"])
+    assert kept["state"] == "done" and kept["params"]["source_prompt"] == "a red barn"
+
+
+def test_facefusion_row_says_content_check():  # R4 #36: the app's word everywhere, never "filter"
+    from atelier import models
+
+    ff = next(m for m in models.CATALOG if m.id == "facefusion")
+    assert "content check stays on" in ff.description and "filter" not in ff.description
 
 
 def test_extend_runs_the_edit_pipeline_with_a_mask_and_keeps_the_original(monkeypatch):

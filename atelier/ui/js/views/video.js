@@ -1,7 +1,7 @@
 import { chooseLine, dropZone, h, toast } from "../ui.js";
 import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, RETRY_DROP, studio, teamNames, withChips, withPeople } from "./studio.js";
 import { api, jobsOf, setting, state, subscribe, teamOf } from "../store.js";
-import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, queueLine, rovingFocus, statusText, stopButton, waitingIndex } from "../kit.js";
+import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, queueLine, rovingFocus, runName, statusText, stopButton, waitingIndex } from "../kit.js";
 import { openQueue } from "./queue.js";
 import { enhancer, hint as chips } from "./enhance.js";
 
@@ -146,7 +146,7 @@ function startsAfter(job) {
   const first = all.find((j) => j.state === "running");
   const ahead = waitingIndex(job) > 1;
   const left = first && first.progress >= 0.03 && first.started ? ((Date.now() / 1000 - first.started) * (1 - first.progress)) / first.progress : null;
-  return first ? `Starts after ${statusText(first).split(" · ")[0]}${!ahead && left != null ? `, in ${about(left)}` : ""}` : "Starts when the Mac has room";
+  return first ? `Starts after ${runName(first)}${!ahead && left != null ? `, in ${about(left)}` : ""}` : "Starts when the Mac has room"; // R4 #93
 }
 
 // A video you are not watching (R2 V2): one slim line above the toolbar of the clip you are, never a card over it.
@@ -319,7 +319,7 @@ export function videoView() {
     const model = !ready && clipsShown && state.models.find((x) => x.kind === "video");
     const av = form.avatars?.length ? teamNames(form.avatars) : "";
     const prompt = h("textarea", { "data-k": "prompt", "aria-label": "Prompt", placeholder: av ? `Where ${av} ${form.avatars.length > 1 ? "are" : "is"} and what happens: "${form.avatars.length > 1 ? "they walk along the shore at sunset, talking" : "walks along the shore at sunset, waves, wind"}"…` : form.image ? "Optional: what happens in the picture, the camera, sounds. Leave it empty and the photo moves naturally." : "Describe the scene, the motion and the camera. Mention sounds and speech too." }, form.prompt);
-    prompt.oninput = () => { const was = !form.prompt.trim(); form.prompt = prompt.value; if (was !== !form.prompt.trim()) showFoot(); };
+    prompt.oninput = () => { const was = !form.prompt.trim(); form.prompt = prompt.value; if (was !== !form.prompt.trim()) showFoot(); enh.refresh(); };
     prompt.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go.click(); }; // a handler that returns false cancels the key
     const neg = h("input", { type: "text", placeholder: "Things to avoid (optional)", value: form.negative_prompt, "aria-label": "Things to avoid" });
     neg.oninput = () => (form.negative_prompt = neg.value);
@@ -339,16 +339,14 @@ export function videoView() {
     const shapes = [form.image && form.aspect && "Original", ...Object.keys(SIZES)].filter(Boolean);
     const lengths = LENGTHS.includes(form.seconds) ? LENGTHS : [...LENGTHS, form.seconds].sort((a, b) => a - b); // a reused 8 s clip keeps its length
     const joined = clipsOf(form.seconds, form.fps).length;
-    const people = avatarPicker(form, build);
-    const hint = people.querySelector?.(".av-lbl small"); // v14: this screen makes clips, not pictures
-    if (hint) hint.textContent = hint.textContent.replace("every picture", "every clip");
+    const people = avatarPicker(form, build, "clip"); // v14, R4 #79: this screen makes clips, not pictures
     body.replaceChildren(...[
       h("header", {}, h("h1", {}, "Video"),
         h("p", { class: "sub" }, av && !form.image ? `${av} in a short clip with sound. A start frame of them in the scene is drawn first (about a minute).` : "Short clips with sound, from a prompt or a start image.")),
       model && (missingTop ??= missingModel({ screen: "Video", model, text: "Your clips stay here. Install the model again to make new ones." })),
       h("div", { class: "vform", inert: !ready, "aria-disabled": String(!ready) },
         ready && modelPicker("video", Object.assign(form, { onModel: build })),
-        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), !setting("prompt_helper") && chipRows(), promptChips("video", form, SIZES, build, { style: false })),
+        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), enh.note, enh.card, !setting("prompt_helper") && chipRows(), promptChips("video", form, SIZES, build, { style: false })),
         h("div", { class: "field" }, h("label", {}, "Start from a photo", h("span", { class: "opt" }, "optional")), startImage(pickImage)),
         people,
         h("div", { class: "field clip" }, h("label", {}, "Clip"),
@@ -420,18 +418,15 @@ export function videoView() {
       } };
   };
   const clipActions = (job, index, a) => ({
-    buttons: [rest(job) || { label: "Continue clip", icon: NEXT, title: "Start the next clip from this one's last frame; its prompt comes back for you to change", run: () => continueFrom(job, index, "last") }, a.reuse,
-      a.swap && button("secondary", a.swap.label, { icon: a.swap.icon, title: a.swap.title, onClick: a.swap.run, cls: "bt-squeeze" })], // icon only on a narrow canvas
-    more: () => [
+    buttons: [rest(job) || { label: "Continue clip", icon: NEXT, title: "Start the next clip from this one's last frame; its prompt comes back for you to change", run: () => continueFrom(job, index, "last") }, a.reuse],
+    more: () => [a.large, "-", // the same order as Image and the Gallery (R4 #8); Use in Face Swap lives here, Continue clip only on the bar
       { label: "Use this frame as start image", icon: FRAME, kbd: clock(playhead()), title: "The frame at the playhead becomes the start image", run: () => continueFrom(job, index, playhead()) },
-      { label: "Continue from the last frame", icon: NEXT, run: () => continueFrom(job, index, "last") },
-      "-", { label: "Show in Gallery", icon: TILES, href: "#gallery" }, a.copy, a.finder],
+      a.swap, "-", a.fav, { label: "Show in Gallery", icon: TILES, href: "#gallery" }, a.finder, a.copy],
   });
   const root = studio("video", controls, {
     onReuse: reuse,
     actions: clipActions,
     cleanup: () => { off(); recent.cleanup(); enh.cleanup(); },
-    overlay: enh.card,
     onInput: (p) => {  // a start image from another screen keeps its own shape
       Object.assign(form, { image: p.image, aspect: p.aspect, from: null });
       original();

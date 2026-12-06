@@ -98,7 +98,7 @@ function setGauge(el, frac, value, label) {
   el.querySelector(".fill").setAttribute("stroke-dasharray", `${(Math.max(0, Math.min(1, frac)) * ARC).toFixed(1)} 80`);
   el.querySelector("b").textContent = value;
   el.querySelector("span").textContent = label;
-  el.title = el.ariaLabel = `${label.split(" · ")[0]} ${value}${label.includes("·") ? ` of ${label.split(" · ")[1]} G` : ""} · open Monitor`;
+  el.title = el.ariaLabel = `${label.split(" · ")[0]} ${value}${label.includes("·") ? ` ${label.split(" · ")[1]} GB` : ""} · open Monitor`; // "GPU mem 77 GB of 240 GB"
 }
 
 function miniMonitor() {
@@ -128,8 +128,8 @@ function miniMonitor() {
   mm.waiting.title = "Open the queue: reorder or stop jobs";
   if (!s) return;
   setGauge(mm.g.gpu, (s.gpu_util ?? 0) / 100, `${s.gpu_util ?? 0}%`, "GPU");
-  setGauge(mm.g.vram, (s.gpu_mem_used ?? 0) / s.gpu_limit, `${gig(s.gpu_mem_used ?? 0)} G`, `GPU mem · ${gig(s.gpu_limit)}`);
-  setGauge(mm.g.ram, s.ram_used / s.ram_total, `${gig(s.ram_used)} G`, `RAM · ${gig(s.ram_total)}`);
+  setGauge(mm.g.vram, (s.gpu_mem_used ?? 0) / s.gpu_limit, `${gig(s.gpu_mem_used ?? 0)} GB`, `GPU mem · of ${gig(s.gpu_limit)}`); // "77 GB · of 240" (R4 #39)
+  setGauge(mm.g.ram, s.ram_used / s.ram_total, `${gig(s.ram_used)} GB`, `RAM · of ${gig(s.ram_total)}`);
   setGauge(mm.g.cpu, (s.cpu_percent ?? 0) / 100, `${Math.round(s.cpu_percent ?? 0)}%`, "CPU");
 }
 

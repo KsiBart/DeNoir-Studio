@@ -966,22 +966,10 @@ nav a.downloading::after { content: ""; position: absolute; right: 12px; top: 50
 .fs-studio .stage-notes { top: 20px; bottom: auto; left: 28px; right: 28px; width: auto; transform: none; }
 .fs-studio .stage:has(> .stage-notes .err-card) { padding-top: 156px; } /* a stopped swap's card sits above the previous result, not over it */
 .fs-controls :is(.fs-thumb, .fs-link, .fs-swap, .fs-ex, .fs-fold, .fs-toggle input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-/* strip: the picture, the face used on it, "Man, 20s → Hiker / Just now" under it */
-.fs-studio .strip { align-items: flex-start; gap: 12px; border-top: 1px solid var(--border); }
+/* strip: the shared tile (R4 #83), the face used as a small round badge at its top left */
+.fs-studio .strip { border-top: 1px solid var(--border); }
 .fs-studio .strip:empty { display: none; }
-.fs-studio .strip .thumb, .fs-studio .strip .thumb.sel { position: relative; display: grid; grid-template-rows: 68px auto; gap: 5px; width: auto; min-width: 92px; height: auto; padding: 0; border: 0; border-radius: 10px; background: none; overflow: visible; }
-.fs-studio .strip .thumb > img, .fs-studio .strip .thumb > video { width: 92px; height: 68px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); }
-.fs-studio .strip .thumb.sel > img, .fs-studio .strip .thumb.sel > video { border: 2px solid var(--accent); border-radius: 10px; }
-.fs-studio .strip .thumb .check { display: none; }
-.fs-studio .strip .thumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-.fs-studio .strip .thumb.pending { place-items: start; color: var(--muted); }
-.fs-studio .strip .thumb.pending::after { inset: 0 0 auto 0; height: 68px; border-radius: 10px; }
-.fs-studio .strip .thumb.pending > span:first-child { display: grid; place-items: center; width: 92px; height: 68px; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); font-size: 12px; }
-.fs-studio .strip .thumb .live { display: none; }
-.fs-studio .strip .thumb .fs-face { position: absolute; left: 5px; top: 43px; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--bg); object-fit: cover; }
-.fs-cap { font-size: 11px; line-height: 13px; color: var(--muted); white-space: nowrap; }
-.fs-cap b { color: var(--text); font-weight: 560; }
-.fs-studio .strip .thumb.pending .fs-cap { padding: 0; border-radius: 0; background: none; color: var(--muted); }
+.fs-studio .strip .thumb .fs-face { position: absolute; left: 6px; top: 6px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #fff; object-fit: cover; box-shadow: 0 1px 4px #0006; }
 /* a swap running or waiting: the target dimmed, face → target, progress and Stop inside the picture; the next one in a line under it */
 /* the result says what was swapped (R2 F2): face, "Woman, 30s → Rainy street", then model · size · time */
 .fs-studio .result-caption { display: flex; align-items: center; gap: 16px; min-height: 24px; font-size: 13px; }
@@ -1756,3 +1744,101 @@ dialog.av-view[open] { display: grid; grid-template-columns: minmax(0, 460px) mi
 .enh-kept { margin: 10px 0 0; font-size: 12.5px; line-height: 18px; }
 .enh-kept .ok { color: var(--ok); }
 .enh-kept .warn { color: var(--warn); }
+
+/* ── Round 4 (Mac): one action model, labels kept at 1280, the progress row, the strip, Enhance in the composer … ── */
+.lightbox .lb-files { grid-template-columns: 1fr 1fr; }
+.lightbox .lb-files .lb-fav { position: static; grid-column: 1 / -1; }
+.lightbox .media .player { max-width: 100%; max-height: 100cqh; }
+.lightbox .media .player video { max-height: 100cqh; }
+@container (max-width: 700px) { .studio-image .bt-low { display: none; } } /* 1280 px: Remove background moves into ⋯, every other button keeps its label */
+/* R4 #80: the People row scrolls sideways with a fade; "+ New" stays pinned at its end */
+.av-picks { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }
+.av-picks::-webkit-scrollbar { display: none; }
+.av-picks > .av-pick { flex: none; }
+.av-picks > .av-pick.add { position: sticky; right: 0; z-index: 1; background: var(--bg); box-shadow: -18px 0 14px -6px var(--bg); }
+/* R4 #33: the strip's tiles carry one short fact each; a fade at the right edge while more tiles sit past it */
+.strip.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+.strip .thumb .badge-people, .strip .thumb .badge-ic { display: inline-flex; align-items: center; gap: 3px; }
+.strip .thumb .badge-people svg, .strip .thumb .badge-ic svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
+.lk-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.lk-dot.lk-ok { background: var(--ok); } .lk-dot.lk-warn { background: var(--warn); } .lk-dot.lk-err { background: var(--err); }
+/* R4 #37: on Video too the lock card sits under the caption, above the buttons */
+.studio-video .result-bar:has(.lock-card) .result-caption { flex: 1 0 100%; }
+.studio-video .result-bar .lock-card { order: 1; }
+.studio-video .result-bar:has(.lock-card) .result-acts { order: 2; margin-left: auto; }
+/* R4 #31: one progress row under the picture on Image, Video and Face Swap (the Video card's steps sit inside it) */
+.prog-slot { padding: 0 28px 8px; }
+.prog-slot:empty { display: none; }
+.prog-slot .progress-card { box-shadow: none; backdrop-filter: none; background: var(--panel); padding: 10px 14px; }
+.prog-slot .vcard { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
+.prog-slot .vcard-head { grid-column: 1; }
+.prog-slot .vcard > .link-btn { grid-column: 2; grid-row: 1; }
+.prog-slot .vcard .vsteps { grid-column: 1 / -1; grid-auto-columns: max-content; gap: 22px; }
+.prog-slot .vcard .vstep .dot { width: 16px; height: 16px; }
+.prog-slot .vcard > .bar { grid-column: 1 / -1; }
+.fs-line { flex-wrap: wrap; }
+.fs-line-bar { flex: 1 0 100%; height: 4px; border-radius: 99px; background: var(--panel-2); overflow: hidden; }
+.fs-line-bar i { display: block; height: 100%; background: var(--accent-grad); transition: width .4s; }
+/* R4 #31, #34, #35, #81: the prompt helper's card opens in the composer under the prompt; a disabled Enhance says why;
+   passing notes stay under the prompt; with the card's ⌘↩ on screen, Generate's ⌘↩ hides */
+.controls .enh-card, .studio-video .controls .enh-card { position: static; order: 0; inset: auto; width: auto; max-width: none; max-height: none; margin: 8px 0 0; overflow: visible; box-shadow: 0 12px 30px -18px #000a; }
+.controls .enh-cols { grid-template-columns: minmax(0, 1fr); }
+.controls .enh-col + .enh-col { border-left: 0; border-top: 1px solid var(--border); }
+.controls .enh-foot { flex-wrap: wrap; }
+.controls .enh-chip-label { width: 56px; }
+.enh-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.enh-wrap[hidden] { display: none; }
+.enh-why { font-size: 12px; color: var(--muted); white-space: nowrap; text-transform: none; letter-spacing: 0; }
+.enh-why:empty { display: none; }
+.bt-enhance:disabled { opacity: .5; cursor: not-allowed; }
+.enh-inline { margin: 6px 0 0; font-size: 12.5px; line-height: 17px; color: var(--warn); }
+.enh-inline:empty { display: none; }
+.controls:has(.enh-card[data-state="done"]:not([hidden])) .go kbd { visibility: hidden; }
+.label-row { min-height: 28px; } /* the label keeps its gap above the field when Enhance hides (R4 #81) */
+.fs-name small .nw { white-space: nowrap; } /* R4 #82: "Photo · 768×571" breaks only between its parts */
+.fs-controls .switch-row { margin: 0; }
+/* R4 #38: the GPU memory card turns amber while a job waits for memory */
+.mon .mon-tile.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
+.mon-tile.warn .mon-read { color: var(--warn); }
+/* R4 #41: an error toast fits its title on one line and its reason on up to three */
+.toast { max-width: 520px; }
+.toast-failed small { max-width: 400px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+/* R4 #85: the crash note overlays the top of the screen as a strip; it never pushes the page down */
+.crash { position: fixed; top: 12px; left: calc(224px + 16px); right: 16px; z-index: 15; margin: 0; box-shadow: 0 12px 30px -14px #000c; }
+/* R4 #43: Test connection's result beside the button for 5 s */
+.set-tested { font-size: 12.5px; color: var(--ok); white-space: nowrap; }
+.set-tested.err { color: var(--err); }
+/* R4 #90: the storage bar's legend */
+.set-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.set-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-left: 6px; }
+.set-legend i:first-child { margin-left: 0; }
+.set-legend i.other { background: color-mix(in srgb, var(--muted) 45%, var(--panel-2)); }
+.set-legend i.free { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--border); }
+/* R4 #92: search marks without padding; the matching sections lit in the index, nothing else; controls on the row title's line */
+.settings-body mark { padding: 0; border-radius: 2px; }
+.settings-index.searching .settings-link:not(.hit) { background: none; color: var(--muted); }
+.settings-index.searching .settings-link.hit { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.set-row { align-items: start; }
+.set-row > div:first-child { padding-top: 5px; }
+.set-row.full > div:first-child, .set-row.set-sub > div:first-child { padding-top: 0; }
+/* R4 #46: the avatar sheet's "Close esc" at its top left; the sheet stays inside the content column */
+.av-view-head { justify-content: flex-start; flex-wrap: wrap; }
+.av-view-x { margin: -4px 0 0 -4px; order: -1; }
+dialog.sheet.av-view { margin-left: calc(224px + (100vw - 224px - min(960px, 94vw - 224px)) / 2); width: min(960px, calc(94vw - 224px)); }
+/* R4 #88: on a narrow card the "Needs your check" pill takes its own line */
+@media (max-width: 1360px) { .av-head { flex-wrap: wrap; } .av-head > .pill { order: -1; } }
+/* R4 #87: Gallery toolbar buttons with words when there is room; icon only, tooltip with the shortcut, when narrow */
+.g-tbtn.g-lbl .g-k { margin-left: 2px; }
+@container (max-width: 1120px) {
+  .g-tbtn.g-lbl { width: 34px; padding: 0; justify-content: center; }
+  .g-tbtn.g-lbl > span, .g-tbtn.g-lbl > .g-k { display: none; }
+}
+/* R4 #89: light mode dims what is dropped or not picked with a dark scrim, and the "to Trash" chip is white with red text */
+:root[data-theme="light"] .compare-grid.some figure:not(.on) img { opacity: 1; filter: brightness(.6) saturate(.7); }
+:root[data-theme="light"] .compare .to-trash { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+:root[data-theme="light"] .g-selecting .g-tile:not(.sel) > img, :root[data-theme="light"] .g-selecting .g-tile:not(.sel) > video { opacity: 1; filter: brightness(.6); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .compare-grid.some figure:not(.on) img { opacity: 1; filter: brightness(.6) saturate(.7); }
+  :root:not([data-theme="dark"]) .compare .to-trash { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+  :root:not([data-theme="dark"]) .g-selecting .g-tile:not(.sel) > img, :root:not([data-theme="dark"]) .g-selecting .g-tile:not(.sel) > video { opacity: 1; filter: brightness(.6); }
+}

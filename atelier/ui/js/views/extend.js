@@ -52,7 +52,12 @@ export function extendButton(job, index = 0) {
   const sizer = new ResizeObserver(() => place()); // the stage shrinks when the panel docks under it
 
   const place = () => {
-    if (!bar) { // floating: above its button, else under it
+    const pane = !bar && anchor.closest(".g-info");
+    if (pane) { // Gallery Info: to the left of the pane, over the gallery, 24 px clear, its foot level with Extend… (R4 #47)
+      const b = anchor.getBoundingClientRect(), p = pop.getBoundingClientRect();
+      pop.style.left = `${Math.max(8, pane.getBoundingClientRect().left - 24 - p.width)}px`;
+      pop.style.top = `${Math.max(8, Math.min(b.bottom - p.height, innerHeight - p.height - 8))}px`;
+    } else if (!bar) { // floating: above its button, else under it
       const b = anchor.getBoundingClientRect(), box = (anchor.closest(".result-bar, aside") || anchor).getBoundingClientRect(), p = pop.getBoundingClientRect();
       pop.style.left = `${Math.max(8, Math.min(box.right - p.width, innerWidth - p.width - 8))}px`;
       const above = b.top - 12 - p.height;
@@ -175,7 +180,7 @@ export function extendButton(job, index = 0) {
     close(true);
     try {
       const { name } = await api.useResult(job.id, index);
-      await api.submit("image", m, { image: name, extend: { shape: s }, prompt: text });
+      await api.submit("image", m, { image: name, extend: { shape: s }, prompt: text, source_prompt: job.params.prompt || null }); // source_prompt: only for the caption (R4 #84)
       toast(s === "margin" ? "Extending on all sides…" : `Extending to ${s}…`);
       prompt.value = "";
     } catch (err) {

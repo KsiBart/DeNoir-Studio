@@ -8,7 +8,7 @@
 //   makeRow(btn, reason) -> <div>          the Make button with its one-line reason under it;
 //       row.setReason(text, disabled): "Install a video model first" (disabled) or "Joins the queue · Waiting #2" (queueLine).
 //   icon(name) -> <span>                    ICONS: more, download, trash, stop, queue, alert, close, plus, image, video, face,
-//       upscale, cutout, extend, edit, animate, refine, swap, copy, finder, reuse, info, open, chevron, sparkle
+//       upscale, cutout, extend, edit, animate, heart, refine, swap, copy, finder, reuse, info, open, chevron, sparkle
 //   moreMenu(items, opts) -> <button>      the ⋯ icon button ("More"). items: [{label, icon, run, kbd, title, disabled, danger, href}]
 //       or "-" for a separator, or a function returning that list (read when it opens). opts {trash, remove, compact, label}:
 //       trash: run | {run, disabled, title} adds "Move to Trash ⌘⌫" last, separated, red (files; follow with trashResult's
@@ -42,8 +42,8 @@
 // Round 2 (the "R2" rules on the UX rules board, 2026-12-05):
 //   fmt.duration(seconds) -> "<1 s" | "18 s" | "1 min 42 s" | "1 h 5 min"     the only duration style; jobTime(job) is a job's
 //   fmt.date(t) -> "Today, 15:18" | "Yesterday, 09:02" | "3 Dec, 15:18" | "3 Dec 2025, 15:18"   t: epoch seconds or a Date
-//   fmt.bytes(n, {memory}) -> "13.3 GB" | "812 MB" | "4 KB"   locale-aware digits; decimal (disk, as Finder) unless memory:
-//       true (binary, as Activity Monitor). gbs(n) is the same number without the unit.
+//   fmt.bytes(n, {memory}) -> "2.4 GB" | "13 GB" | "812 MB" | "4 KB"   one decimal under 10, none above (R4 #39); locale-aware
+//       digits; decimal (disk, as Finder) unless memory: true (binary, as Activity Monitor). gbs(n) is the same number without the unit.
 //   likeness(score) -> {word, tone, title}   "Strong match" ok (>= 0.75) | "Partly alike" warn (0.5-0.75) | "Not alike" err;
 //       score null -> "No face". The number only in `title` (tooltip), Info and the API. pill(word, {tone, title}) shows it.
 //   didntFinish(job) -> {word, title, reason, short, action, line}   a failed job on a tile, a drawer row, Monitor, a toast:
@@ -53,6 +53,7 @@
 //   faceLockNote(job, index?) -> "Face not locked · <reason>" | ""  (index: that output's note)   faceLockLine(job) -> <p class="lock-note"> (amber) | null
 //   lockSentence(job, index?) -> "Face not locked · FaceFusion stopped early. Kept as drawn." | ""   the words on screen
 //   waitingIndex(job) -> n                  "Waiting #n": its place among the waiting jobs only (1-based), 0 if not waiting
+//   runName(job) -> "the Image run (3 pictures)" | "the Video job"   what a waiting job starts after
 //   waitingCount(screen?) -> n              waiting jobs, all or one screen's ("image", "video", "faceswap", "avatars")
 //   queueLine() -> "Joins the queue · Waiting #3" | ""   a job about to be sent: where it lands (make lines, Extend, the toast)
 //   stopButton(job, {title, compact, attrs}) -> <button>   the secondary "Stop" with a red ■, for any running or waiting job
@@ -85,7 +86,8 @@ export const ICONS = {
   cutout: svg('<path d="M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4"/><circle cx="12" cy="11" r="3"/>'), // the Gallery badge's cut-out (was a bulb)
   extend: svg('<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M3 9V3h6M21 15v6h-6M3 15v6h6M21 9V3h-6"/>'),
   edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
-  animate: svg('<path d="M7 5v14l11-7z"/>'),
+  animate: svg('<rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/>'), // Video's camera: a hand-off, never ▶ (R4 #32)
+  heart: svg('<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.1a4.3 4.3 0 0 1 7.5 2.7C19.5 15.4 12 20 12 20z"/>'),
   refine: svg('<path d="M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2"/><circle cx="12" cy="12" r="3"/>'),
   swap: svg('<circle cx="9" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c1-3 3.5-4.5 6-4.5s5 1.5 6 4.5M14 14.6c2.4 0 4.5 1.4 5.5 4.4"/>'),
   copy: svg('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'),
@@ -227,7 +229,7 @@ export function confirmSheet({ title, text = "", ok = "Delete", danger = true, e
 const KINDS = { image: "Image", video: "Video", faceswap: "Face swap", upscale: "Upscale", remove_background: "Remove background", avatar: "Avatar" };
 export const kindLabel = (kind) => KINDS[kind] || kind || "Job";
 // Disk space in decimal GB, as Finder and the model catalog count it: "13.3", "0.44", "812" (memory stays binary, as Activity Monitor)
-export const gbs = (bytes) => { const g = bytes / 1e9; return num(g, g >= 100 ? 0 : g < 1 ? 2 : 1); };
+export const gbs = (bytes) => { const g = bytes / 1e9; return num(g, g >= 10 ? 0 : g < 1 ? 2 : 1); }; // as fmt.bytes: "2.4", "13", "0.44"
 export const modelName = (id) => state.models.find((m) => m.id === id)?.name || id || "";
 
 // ---- result toolbar -------------------------------------------------------------------------------------------
@@ -512,9 +514,10 @@ export const fmt = {
     let i = 0, v = Math.max(0, Number(n) || 0);
     while (v >= k && i < units.length - 1) { v /= k; i++; }
     if (i === 0) return v ? "1 KB" : "0 KB"; // a file of a few bytes still reads in KB
-    return `${num(v, v >= 100 || i === 1 ? 0 : v < 1 ? 2 : 1)} ${units[i]}`;
+    return `${num(v, v >= 10 || i === 1 ? 0 : 1)} ${units[i]}`;
   },
 };
+console.assert(["2.4 GB", "13 GB", "812 MB", "4 KB"].join() === [2.4e9, 13.3e9, 812e6, 4e3].map((n) => fmt.bytes(n)).join() || new Intl.NumberFormat().format(2.4) !== "2.4", "fmt.bytes");
 // How long a job ran (or has run so far): "18 s", "1 min 42 s"; "" before it starts
 export const jobTime = (job) => (job?.started ? fmt.duration((job.finished || Date.now() / 1000) - job.started) : "");
 
@@ -569,6 +572,12 @@ const waitingJobs = () => {
   return q.sort((a, b) => at(a) - at(b) || a.created - b.created);
 };
 export const waitingIndex = (job) => waitingJobs().findIndex((j) => j.id === job.id) + 1;
+// "the Image run (3 pictures)", "the Video job": what a waiting job starts after, never "Image 1 of 3" (R4 #93)
+export function runName(job) {
+  const n = job.params?.count || 1;
+  return `the ${kindLabel(job.kind)} ${n > 1 ? `run (${n} ${job.kind === "image" ? "pictures" : "files"})` : "job"}`;
+}
+console.assert(runName({ kind: "image", params: { count: 3 } }) === "the Image run (3 pictures)" && runName({ kind: "video", params: {} }) === "the Video job", "runName");
 export const waitingCount = (screen) => waitingJobs().filter((j) => !screen || screenOf(j.kind) === screen).length;
 // A new job's place before it is sent, for the make lines and the toast (R2: one number, "Waiting #n"): "" when the Mac is free
 export const queueLine = () => [...state.jobs.values()].some((j) => j.state === "running" || j.state === "queued") ? `Joins the queue · Waiting #${waitingCount() + 1}` : "";
