@@ -12,7 +12,7 @@ rows in `ui/js/views/video.js`. Continuity (one shot, not clips): see [Continuit
 - While it runs: "Making your video · clip 2 of 4" with that clip's Draft / Upscale / Refine steps; the bar and the
   time left cover the whole video. Stop works at any time.
 - The result is one MP4 in the strip and the Gallery. Stop during clip 2 or later, or a clip that fails, keeps the
-  clips already made as the result, with a line above its buttons: "Stopped during clip 3 of 4: kept the first 30 s".
+  clips already made as the result, with a line above its buttons: "Stopped during clip 3 of 5: kept the first 24 s".
 
 ## How it is made
 
@@ -75,4 +75,85 @@ Tried and dropped: matching each clip's colours back to the first clip's (per-ch
 is no jump) made later clips milky and flat, because the content changed too, not only the colour.
 
 Next, if the drift matters: condition every clip on the first clip's start frame as well (LTX-2 takes several
-keyframes), or regenerate a clip whose colour statistics move too far.
+keyframes), or regenerate a clip whose colour statistics move too far. (Done the same evening: Continuity, below.)
+
+## Continuity (2026-12-06 evening)
+
+Owner: the joined clips were "quite off": the first clip had music, the second speech, and people and scenery
+drifted. Goal: a 60 s video reads as ONE continuous shot: the same people, place, light and colour, continuous
+motion, and the same kind of sound throughout. Four changes, all hidden from the client except the clip count:
+
+1. **A hidden prompt per clip** (`long_video.clip_prompt`; `params.prompt` stays exactly what the user typed).
+   Every clip, clip 1 included, gets a sound sentence (`sound()`): a prompt that names neither music nor speech gets
+   "Natural ambient sound only: no music, no speech."; one with music only "The music plays throughout; no speech.";
+   speech only "No music."; both: nothing. Clips 2..n also get, before the user's prompt, `CONTINUE`:
+   "Continuation of the same single shot, seamless with the previous moment. The same people with the same faces,
+   hair and clothes as at the start; the same place, lighting, colours and time of day. Motion and camera continue
+   smoothly from the first frame." and after it `SOUND_ON`: "The sound continues exactly as before: the same
+   ambience, music and voices at the same level; no new music, no new speakers."
+2. **The previous clip's last second, not its last frame.** Every clip runs through diffusers' `LTX2ConditionPipeline`
+   (`LTX2VideoCondition`): clip 1 from the start image, each later clip from the previous clip's last 25 frames
+   (`engines.overlap`, about a second, 4 latent frames) as a clean video condition, so motion carries on instead of
+   restarting from a still. **Sound:** LTX conditions sound on nothing, so `SoundScheduler` (the pipeline's audio
+   scheduler) holds the new clip's first second of sound latents on the previous clip's last second, replaced after
+   every step by the known latents noised to that step's level (RePaint). Checked on the clips: the repeated second
+   comes out at the same level to 0.1 dB (-41.7/-41.7, -43.4/-43.3, -46.6/-46.5, -44.2/-44.2).
+3. **An anchor on the first picture.** Each later clip also gets the start image (text to video: clip 1's first
+   frame) as a keyframe at latent 2, inside the repeated second whose frames the join drops: it steers faces and
+   place without being shown.
+4. **The join** drops the repeated second but crossfades the picture over its last 8 frames (the two clips decode the
+   same moment slightly differently), and the sound: level-matched across the switch (the second after it as loud as
+   the second before, within 12 dB), crossfaded over the repeated second's last half (equal gain where the two agree,
+   equal power where not).
+
+Cost: each later clip repeats a second, so 60 s is 5 clips of 12.7-13 s instead of 4 × 15 s, in no more time
+(14.0 min against 14.9, M5 Ultra) and at a lower peak (97 GB against 101.5: shorter clips).
+
+### Measured (M5 Ultra, 1280×704 Best, 24 fps, seed 7, same start image and prompt)
+
+Start image: a fictional man in a navy coat at a ferry railing (Qwen-Image Turbo). Prompt, no sound words: "The man
+stands at the railing of the ferry and looks out over the river, he slowly turns his head towards the camera and
+back, the wind moves his scarf and hair, the ferry moves steadily past the city, the camera holds a medium close-up".
+Face = ArcFace cosine similarity of 5 frames per clip to the start image (FaceFusion's recogniser, only frames where
+a face is found); colour over every 6th frame; loudness EBU R128 integrated per clip (ffmpeg ebur128); words = what
+whisper-large-v3-turbo hears (a "Thank you." on wind noise is whisper's well-known hallucination, not speech); seam =
+the picture's change at the join ÷ the median change of the 24 frames around it (1 = no jump).
+
+| Clip | Face before → after | Saturation | Contrast | Loudness (LUFS) | Whisper hears |
+|---|---|---|---|---|---|
+| 1 | 0.63 → 0.77 | 18.7 → 18.2 | 34.6 → 34.2 | -34.1 → -43.4 | "Thank you." both |
+| 2 | 0.52 → 0.68 (2 of 5 frames: back turned) | 18.3 → 16.4 | 34.8 → 33.5 | -27.6 → -42.4 | nothing both |
+| 3 | 0.46 → 0.59 | 18.6 → 14.9 | 35.0 → 32.5 | -19.5 → -43.4 | "so" → "Thank you." |
+| 4 | 0.40 → 0.59 | 19.2 → 14.8 | 35.0 → 32.4 | -14.6 → -46.2 | "Thank you." → nothing |
+| 5 | (4 clips before) → 0.55 | → 13.9 | → 31.9 | → -50.5 | → "Thank you." |
+
+Before = main e1d5b41 (4 × 15 s, last frame only, the user's prompt alone): 14.9 min, peak 101.5 GB. After = this
+branch (5 clips, everything above): 14.0 min, peak 97.0 GB. Seams (1 = no jump): before 2.81, 2.17, 1.85; after
+1.94, 0.57, 0.78, 1.40 (the first join falls in a fast head turn, motion-blurred on both sides).
+
+- **Sound.** Before: the wind roars up by 20 dB over the minute, in a step at every join. After: one steady
+  ambience, no step at any join; it fades slowly inside the last two clips (about 7 dB over the minute). No music
+  and no speech in either version of this prompt. In the run without the anchor and the switch-point level match,
+  one clip turned into a fading harmonic hum with 13 dB jumps at its joins: the hidden sound sentence does not stop
+  that alone; the held-over sound and the level match do. Sheets: [before](long-video/continuity/before60-sound.png),
+  [after](long-video/continuity/after60-sound.png).
+- **People.** Before, the face drifts away from the start image clip by clip (0.63 to 0.40) and the hair darkens and
+  thickens; after it holds better (0.77 to 0.55), and the same coat, scarf and hair stay. He turns his back for long
+  stretches in both versions (the prompt asks him to look out over the river).
+- **Place and colour.** Same river, railing and skyline throughout both. After is a little paler towards the end
+  (saturation 18 to 14, unchanged before); without the anchor it went to 12.
+- Sheets (one frame per clip; ±2 frames at each join): [before clips](long-video/continuity/before60-clips.jpg),
+  [before joins](long-video/continuity/before60-joins.jpg), [after clips](long-video/continuity/after60-clips.jpg),
+  [after joins](long-video/continuity/after60-joins.jpg); numbers: `before60.json`, `after60.json` there.
+- Tried on the way, same seed: the held-over second without the anchor and with the old level match (on the
+  repeated second, which matches by construction): faces 0.77 / 0.59 / 0.52 / 0.56 / 0.49, saturation down to 12, and
+  the hum and jumps above. Adding the anchor and moving the level match to the switch fixed both.
+
+Read with care: one seed and one scene; the face number also drops when he turns away (fewer frames with a face).
+
+Not done: FaceFusion face lock on later clips. The anchor already lifts the face match, he spends much of each clip
+turned away (no face to lock), and a per-frame swap over 1,440 frames is minutes of extra work with its own flicker
+risk at 1280×704. Not tried on a walking shot (the anchor could pull a scene that should move on back towards its
+start): check that before trusting it there. Remaining: the scene still slowly brightens and loses some saturation,
+and the sound still fades a few dB over the minute; whisper hears no speech in either version.
+

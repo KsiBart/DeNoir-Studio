@@ -1,0 +1,151 @@
+{
+ "name": "after60final",
+ "frames": 1441,
+ "clips": [
+  305,
+  305,
+  305,
+  313,
+  313
+ ],
+ "lap": 25,
+ "per_clip": [
+  {
+   "saturation": 18.2,
+   "contrast": 34.2,
+   "luma": 63.4,
+   "rgb": [
+    161,
+    162,
+    163
+   ],
+   "face_sim": 0.766,
+   "face_found": "5/5",
+   "lufs": -43.4,
+   "flatness": 0.017,
+   "tonal_peak_db": 15.6,
+   "seconds": [
+    0.0,
+    12.71
+   ],
+   "speech_words": 2,
+   "speech_text": "Thank you.",
+   "whisper_all": "Thank you."
+  },
+  {
+   "saturation": 16.4,
+   "contrast": 33.5,
+   "luma": 63.9,
+   "rgb": [
+    162,
+    163,
+    165
+   ],
+   "face_sim": 0.676,
+   "face_found": "2/5",
+   "lufs": -42.4,
+   "flatness": 0.025,
+   "tonal_peak_db": 15.4,
+   "seconds": [
+    12.71,
+    24.38
+   ],
+   "speech_words": 0,
+   "speech_text": "",
+   "whisper_all": ""
+  },
+  {
+   "saturation": 14.9,
+   "contrast": 32.5,
+   "luma": 63.3,
+   "rgb": [
+    161,
+    161,
+    162
+   ],
+   "face_sim": 0.594,
+   "face_found": "4/5",
+   "lufs": -43.4,
+   "flatness": 0.029,
+   "tonal_peak_db": 15.3,
+   "seconds": [
+    24.38,
+    36.04
+   ],
+   "speech_words": 2,
+   "speech_text": "Thank you.",
+   "whisper_all": "Thank you."
+  },
+  {
+   "saturation": 14.8,
+   "contrast": 32.4,
+   "luma": 62.5,
+   "rgb": [
+    159,
+    159,
+    160
+   ],
+   "face_sim": 0.585,
+   "face_found": "4/5",
+   "lufs": -46.2,
+   "flatness": 0.022,
+   "tonal_peak_db": 15.7,
+   "seconds": [
+    36.04,
+    48.04
+   ],
+   "speech_words": 0,
+   "speech_text": "",
+   "whisper_all": ""
+  },
+  {
+   "saturation": 13.9,
+   "contrast": 31.9,
+   "luma": 62.2,
+   "rgb": [
+    158,
+    158,
+    159
+   ],
+   "face_sim": 0.552,
+   "face_found": "4/5",
+   "lufs": -50.5,
+   "flatness": 0.021,
+   "tonal_peak_db": 15.6,
+   "seconds": [
+    48.04,
+    60.04
+   ],
+   "speech_words": 2,
+   "speech_text": "Thank you.",
+   "whisper_all": "Thank you."
+  }
+ ],
+ "seams": [
+  {
+   "frame": 305,
+   "jump": 17.22,
+   "nearby_median": 8.86,
+   "ratio": 1.94
+  },
+  {
+   "frame": 585,
+   "jump": 0.43,
+   "nearby_median": 0.76,
+   "ratio": 0.57
+  },
+  {
+   "frame": 865,
+   "jump": 0.56,
+   "nearby_median": 0.72,
+   "ratio": 0.78
+  },
+  {
+   "frame": 1153,
+   "jump": 0.53,
+   "nearby_median": 0.37,
+   "ratio": 1.4
+  }
+ ],
+ "whisper_rc": 0
+}
