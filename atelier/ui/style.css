@@ -1787,7 +1787,9 @@ dialog.av-view[open] { display: grid; grid-template-columns: minmax(0, 460px) mi
 .controls .enh-col + .enh-col { border-left: 0; border-top: 1px solid var(--border); }
 .controls .enh-foot { flex-wrap: wrap; }
 .controls .enh-chip-label { width: 56px; }
-.enh-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.enh-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; }
+.label-row:has(.enh-wrap) { flex-wrap: wrap; row-gap: 2px; } /* "Improve prompt" with its reason drops under the label when the column is narrow */
+.label-row:has(.enh-wrap) > label { white-space: nowrap; }
 .enh-wrap[hidden] { display: none; }
 .enh-why { font-size: 12px; color: var(--muted); white-space: nowrap; text-transform: none; letter-spacing: 0; }
 .enh-why:empty { display: none; }
