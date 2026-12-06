@@ -119,8 +119,8 @@ async def generate_image(
 
 @mcp.tool()
 async def generate_video(
-    prompt: str,
     ctx: Context,
+    prompt: str = "",
     seconds: int = 5,
     width: int | None = None,
     height: int | None = None,
@@ -132,6 +132,9 @@ async def generate_video(
     avatars: list[str] | None = None,
 ) -> dict:
     """Generate a 2-10 s video with sound (MP4) from a prompt, optionally starting from a local image.
+
+    prompt: required without image_path. With image_path it may be empty: the photo comes to life with natural,
+    subtle motion and a steady camera.
 
     width/height: 1280x704 (16:9, the default), 704x1280 (9:16) or 960x960 (1:1). With image_path and no
     width/height the video keeps the start image's shape (a 3:4 photo stays portrait) at about the same pixel count.

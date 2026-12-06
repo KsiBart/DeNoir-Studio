@@ -709,6 +709,24 @@ def test_a_result_becomes_an_input_for_another_job():
     wait(video.json()["id"])
 
 
+def test_a_video_from_a_start_image_needs_no_prompt():
+    job = wait(client.post("/api/jobs", json={"kind": "image", "model": "qwen-image-2.1", "params": {"prompt": "u"}}).json()["id"])
+    name = client.post(f"/api/jobs/{job['id']}/use?index=0").json()["name"]
+    for prompt in ("", "  ", None):
+        r = client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"image": name} | ({"prompt": prompt} if prompt is not None else {})})
+        assert r.status_code == 200, r.text
+        wait(r.json()["id"])
+    r = client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": ""}})
+    assert r.status_code == 400 and "start image" in r.json()["detail"]  # without a picture a prompt is still needed
+    assert client.post("/api/jobs", json={"kind": "image", "model": "qwen-image-2.1", "params": {"prompt": "", "image": name}}).status_code == 400
+
+
+def test_the_prompt_ltx_gets_without_one():
+    assert engines.video_prompt("") == engines.video_prompt(None) == engines.video_prompt("  ") == engines.STILL_MOTION
+    assert engines.video_prompt(", a static camera, no camera move, subtle, minimal movement") == "a static camera, no camera move, subtle, minimal movement"
+    assert engines.video_prompt("a cat yawns, a slow pan across the scene") == "a cat yawns, a slow pan across the scene"
+
+
 def test_a_video_result_becomes_an_upload_too():
     # Pick from Gallery: Face Swap's target may be one of your videos; /use copies it as it is, never a path from the client
     job = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "a", "fake_mp4": True}}).json()["id"])

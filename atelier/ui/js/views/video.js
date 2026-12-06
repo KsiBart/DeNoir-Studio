@@ -242,10 +242,14 @@ export function videoView() {
   const why = foot.querySelector(".make-why");
   const showFoot = () => {
     if (!installedVideo().length) return foot.setReason("Install a video model first", true);
+    const empty = !form.prompt.trim(); // a start image may go without a prompt (owner, 2026-12-06); without one a prompt is needed
+    if (empty && !form.image) return foot.setReason("Write a prompt, or add a start image", true);
     if (!go.hasAttribute("aria-busy")) go.disabled = false; // not while generate() adds it to the queue
     const busy = [...state.jobs.values()].some((j) => j.state === "running" || j.state === "queued");
     const cont = form.image && form.from; // one line: the size makes way for the queue or the continued clip
-    why.replaceChildren(`${form.seconds} s · ${form.ratio || shapeOf(form)} · ${busy || cont ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
+    const chipped = !setting("prompt_helper") && (chips.camera || chips.motion);
+    why.replaceChildren(empty ? `No prompt: the photo moves ${chipped ? "as Camera and Motion say" : "naturally"} · ` : "",
+      `${form.seconds} s · ${form.ratio || shapeOf(form)} · ${busy || cont || empty ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
       h("b", {}, about(estimate(form.fast))), cont ? " · continues a clip" : busy ? " · joins the queue" : lowMemory() ? " on this Mac · low-memory mode" : " on this Mac");
   };
 
@@ -306,8 +310,8 @@ export function videoView() {
     clipsShown = hasClips();
     const model = !ready && clipsShown && state.models.find((x) => x.kind === "video");
     const av = form.avatars?.length ? teamNames(form.avatars) : "";
-    const prompt = h("textarea", { "data-k": "prompt", "aria-label": "Prompt", placeholder: av ? `Where ${av} ${form.avatars.length > 1 ? "are" : "is"} and what happens: "${form.avatars.length > 1 ? "they walk along the shore at sunset, talking" : "walks along the shore at sunset, waves, wind"}"…` : "Describe the scene, the motion and the camera. Mention sounds and speech too." }, form.prompt);
-    prompt.oninput = () => (form.prompt = prompt.value);
+    const prompt = h("textarea", { "data-k": "prompt", "aria-label": "Prompt", placeholder: av ? `Where ${av} ${form.avatars.length > 1 ? "are" : "is"} and what happens: "${form.avatars.length > 1 ? "they walk along the shore at sunset, talking" : "walks along the shore at sunset, waves, wind"}"…` : form.image ? "Optional: what happens in the picture, the camera, sounds. Leave it empty and the photo moves naturally." : "Describe the scene, the motion and the camera. Mention sounds and speech too." }, form.prompt);
+    prompt.oninput = () => { const was = !form.prompt.trim(); form.prompt = prompt.value; if (was !== !form.prompt.trim()) showFoot(); };
     prompt.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go.click(); }; // a handler that returns false cancels the key
     const neg = h("input", { type: "text", placeholder: "Things to avoid (optional)", value: form.negative_prompt, "aria-label": "Things to avoid" });
     neg.oninput = () => (form.negative_prompt = neg.value);

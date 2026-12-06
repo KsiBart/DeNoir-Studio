@@ -40,6 +40,16 @@ def fit(aspect: float, pixels: int, engine: str) -> tuple[int, int]:
     return tuple(max(lo, min(hi, int(v * k / step + 0.5) * step)) for v in (w, h))
 
 
+# A clip from a start image may come without a prompt (owner, 2026-12-06): the photo moves naturally.
+STILL_MOTION = "The scene comes to life with natural, subtle motion; the camera holds steady."
+
+
+def video_prompt(prompt) -> str:
+    """The prompt LTX gets: as sent, or Camera / Motion chip words alone (their leading ", " dropped), or STILL_MOTION."""
+    text = str(prompt or "").strip().lstrip(", ").strip()
+    return text or STILL_MOTION
+
+
 UPSCALE_MAX_SIDE = 4096
 
 

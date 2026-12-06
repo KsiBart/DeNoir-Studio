@@ -20,7 +20,9 @@ REST
                                      Extend (outpaint): an image job (Qwen-Image) with params.image (an upload) and
                                      params.extend {"shape": "16:9"|"9:16"|"4:3"|"3:4"|"1:1"|"21:9"|"margin"}; prompt
                                      optional (what the new area shows). The original keeps its pixels and size; up to 3 checked
-                                     tries, params.extend_note when none passed (the best one is kept)
+                                     tries, params.extend_note when none passed (the best one is kept).
+                                     Video with params.image: prompt optional (empty: the photo moves naturally;
+                                     Camera / Motion chip words alone are the prompt)
   GET    /api/jobs/{id}?wait=SECONDS one job plus "files" (absolute output paths); waits up to SECONDS for it to finish
   GET    /api/jobs/{id}/preview      newest step preview of a running image job, or a video's draft frame (JPEG, 404 until there is one)
   GET    /api/jobs/{id}/poster?index=I  first frame of video output I (JPEG, made on first request for older videos);
@@ -376,8 +378,8 @@ def _create_job(body: dict) -> dict:
         raise HTTPException(400, "edit_image is for image jobs, without image")
     if params.get("extend") is not None:
         _check_extend(body.get("kind"), params)
-    elif body.get("kind") in ("image", "video") and not str(params.get("prompt", "")).strip():
-        raise HTTPException(400, "prompt is required")
+    elif body.get("kind") in ("image", "video") and not str(params.get("prompt", "")).strip() and not (body.get("kind") == "video" and params.get("image")):
+        raise HTTPException(400, "prompt is required" + (" (or a start image: params.image)" if body.get("kind") == "video" else ""))
     if body.get("kind") == "upscale" and (not params.get("image") or params.get("scale", 2) not in (2, 4)):
         raise HTTPException(400, "upscale needs an image and scale 2 or 4")
     if body.get("kind") == "faceswap" and not (params.get("source") and params.get("target")):

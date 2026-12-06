@@ -7,7 +7,7 @@ LTX-2.5-Diffusers' default `transformer/` is the DISTILLED model. It runs on fix
   quality (default)  two-stage: 8 sigmas at half resolution, x2 latent upsample, 3-sigma refine at full resolution
   fast               one stage: 8 sigmas at full resolution
 
-Params: prompt, negative_prompt, width, height, frames, fps, seed, fast, image (uploaded start frame: image-to-video).
+Params: prompt (optional with image: engines.video_prompt), negative_prompt, width, height, frames, fps, seed, fast, image (uploaded start frame: image-to-video).
 The whole pipeline stays on the GPU: on 128 GB+ Macs no CPU offload is needed.
 
 Do not add the repo's distilled LoRA: it is for the full (SFT) transformer; on the distilled one it gave dark,
@@ -27,7 +27,7 @@ from huggingface_hub import try_to_load_from_cache
 from PIL import Image
 
 from .. import config, crashlog
-from . import GRID, MEMORY, PREVIEWS, opaque, output_path, read_ahead, stream
+from . import GRID, MEMORY, PREVIEWS, opaque, output_path, read_ahead, stream, video_prompt
 from .memory import cap_torch, empty_torch_cache, free_torch_modules, low_plan
 
 # The snapshot folders the pipeline and the upsampler load (others in the repo, like diffusion_decoder, are unused).
@@ -143,7 +143,7 @@ class Engine:
 
         image = load_image(opaque(str(config.UPLOADS / p["image"]))) if p.get("image") else None  # a cut-out starts on white
         pipe = i2v if image is not None else t2v
-        shared = dict(prompt=p["prompt"], negative_prompt=p.get("negative_prompt") or DEFAULT_NEGATIVE_PROMPT,
+        shared = dict(prompt=video_prompt(p.get("prompt")), negative_prompt=p.get("negative_prompt") or DEFAULT_NEGATIVE_PROMPT,
                       frame_rate=fps, num_frames=frames, generator=torch.Generator("mps").manual_seed(seed),
                       return_dict=False, **UNGUIDED, **({"image": image} if image is not None else {}))
         cap_torch()
