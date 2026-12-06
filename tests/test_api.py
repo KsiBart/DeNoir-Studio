@@ -1871,6 +1871,45 @@ def test_the_sound_of_each_clip_starts_with_its_picture():
     assert np.all(out[0, :199] > 0.05)  # never silent in between; the end pads to the picture's length
 
 
+
+def test_the_join_levels_later_clips_gently_towards_the_first():
+    import numpy as np
+    from atelier import long_video
+
+    noise = lambda n, a: (a * np.random.default_rng(1).standard_normal((2, n))).astype(np.float32)  # noqa: E731
+    db = lambda x: 20 * np.log10(np.sqrt(np.mean(x ** 2)))  # noqa: E731
+    q = lambda d: 0.02 / 10 ** (d / 20)  # noqa: E731
+    sound = np.concatenate([noise(8000, q(0)), noise(8000, q(6)), noise(8000, q(20)), np.zeros((2, 4000), np.float32)], axis=1)
+    out = long_video.level(sound, [0, 8000, 16000, 24000], 1000)  # sr 1000: 8 s clips, then 4 s of silence
+    assert abs(db(out[:, 1000:6000]) - db(sound[:, 1000:6000])) < 0.3  # clip 1 as it was
+    assert abs(db(out[:, 10000:14000]) - db(out[:, 1000:6000])) < 0.5  # 6 dB quieter: raised to clip 1's level
+    assert db(out[:, 18000:22000]) - db(sound[:, 18000:22000]) == pytest.approx(9, abs=0.3)  # 20 dB quieter: raised 9 dB at most
+    assert not out[:, 25000:].any()  # silence stays silence
+    gain = np.abs(out[0, :24000]) / np.maximum(np.abs(sound[0, :24000]), 1e-9)
+    assert np.abs(np.diff(gain[np.abs(sound[0, :24000]) > 1e-3])).max() < 0.02  # a slow ramp, never a step
+    loud = np.concatenate([noise(8000, 0.02), noise(8000, 0.001)], axis=1)
+    loud[:, 12000] = 0.9  # quieter, with one peak of 0.9: never lifted past 0.98
+    assert np.abs(long_video.level(loud, [0, 8000], 1000)).max() <= 0.98 + 1e-3
+    one = sound[:, :8000]
+    assert long_video.level(one, [0], 1000) is one  # one steady clip: as it was
+
+
+def test_the_join_grades_saturation_and_contrast_softly():
+    import numpy as np
+    from atelier import long_video
+
+    px = np.random.default_rng(2).integers(40, 200, (8, 8, 3)).astype(np.uint8)
+    assert long_video.grade(px, 1.0, 1.0) is px
+    luma = lambda x: x.astype(np.float32) @ np.float32(long_video.LUMA)  # noqa: E731
+    more = long_video.grade(px, 1.2, 1.0)
+    assert abs(luma(more).mean() - luma(px).mean()) < 1  # brightness kept
+    assert np.abs(more - luma(more)[..., None]).mean() > 1.15 * np.abs(px - luma(px)[..., None]).mean()  # more colour
+    assert luma(long_video.grade(px, 1.0, 1.08)).std() > luma(px).std() * 1.06  # a little more contrast
+    assert long_video.toward(0.18, 0.14, 1.25) == pytest.approx(1 + 0.75 * (0.18 / 0.14 - 1))  # 75 % of the way
+    assert long_video.toward(0.18, 0.09, 1.25) == 1.25 and long_video.toward(0.09, 0.18, 1.25) == 0.8  # capped both ways
+    assert long_video.toward(0.18, 0, 1.25) == 1.0
+    assert list(long_video.ramp([10, 30], [1.0, 1.2], 41)[[0, 10, 20, 30, 40]]) == pytest.approx([1.0, 1.0, 1.1, 1.2, 1.2])
+
 def test_a_long_video_is_one_job_of_joined_clips():
     calls = []
     FakeEngine.run = long_clip_engine(calls)

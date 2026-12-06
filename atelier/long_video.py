@@ -3,7 +3,8 @@ of joined clips that should read as one continuous shot (docs/LONG_VIDEO.md). Ea
 previous clip's last second (engines.overlap frames, and its sound) and also sees the video's first picture (the
 start image, else clip 1's first frame: params.anchor), with the same seed and shape and a built-in continuation
 prompt beside the user's (clip_prompt; the user's prompt is never changed). The join drops that repeated
-second, matches the sound's level and crossfades it, so a join never clicks.
+second, matches the sound's level and crossfades it, so a join never clicks, and eases later clips' colour and
+loudness back towards clip 1's (grade, level).
 
 params.frames is the whole length (frames - 1 = seconds × fps); the job records params.segments (how many clips).
 Stop, or a clip that fails, keeps the clips already finished as the result, with params.long_note saying so
@@ -161,7 +162,8 @@ def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
     """One MP4 from clips that each open on the previous clip's last `lap` frames: those are dropped, except the last
     few, which the picture crossfades over (the two clips decode the same moment a little differently). Each clip's
     sound starts where its first frame is shown and takes over where its own picture does (mix), so the sound stays
-    in step with the picture and a join never clicks or drops out."""
+    in step with the picture and a join never clicks or drops out. Later clips are pulled gently back towards clip 1's
+    saturation and contrast (grade, ramped between the clips' centres) and loudness (level, a slow ramp)."""
     import collections
 
     import av
@@ -169,6 +171,14 @@ def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
     from fractions import Fraction
 
     rate = Fraction(fps).limit_denominator(1001)
+    looks = [look(part, lap if i else 0) for i, part in enumerate(parts)]  # (frames, saturation, contrast) per clip
+    ref, centres, own = looks[0], [], 0
+    for i, (count, _, _) in enumerate(looks):
+        mine = count - (lap if i else 0)
+        centres.append(own + mine / 2)
+        own += mine
+    sat = ramp(centres, [toward(ref[1], s, SAT_CAP) for _, s, _ in looks], own)
+    con = ramp(centres, [toward(ref[2], c, CON_CAP) for _, _, c in looks], own)
     with av.open(str(parts[0])) as first:  # every stream exists before the first packet is written
         v, a = first.streams.video[0], first.streams.audio
         width, height, sr = v.codec_context.width, v.codec_context.height, a[0].rate if a else None
@@ -183,6 +193,7 @@ def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
             aus.layout, aus.codec_context.time_base = "stereo", Fraction(1, sr)
         def emit(px):
             nonlocal written
+            px = grade(px, sat[min(written, own - 1)], con[min(written, own - 1)])
             frame = av.VideoFrame.from_ndarray(px, format="rgb24").reformat(format="yuv420p")
             frame.pts, frame.time_base = written, 1 / rate
             for packet in vs.encode(frame):
@@ -216,7 +227,8 @@ def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
         for packet in vs.encode():
             dst.mux(packet)
         if sr:
-            sound = mix(pcms, starts, round(written * sr / float(rate)), sr, round(lap * sr / float(rate)))
+            lead = round(lap * sr / float(rate))
+            sound = level(mix(pcms, starts, round(written * sr / float(rate)), sr, lead), [s + (lead if i else 0) for i, s in enumerate(starts)], sr)
             frame = av.AudioFrame.from_ndarray((np.clip(sound, -1, 1) * 32767).astype(np.int16).T.reshape(1, -1).copy(), format="s16", layout="stereo")
             frame.sample_rate, frame.pts, frame.time_base = sr, 0, Fraction(1, sr)
             for f in av.AudioResampler(format="fltp", layout="stereo", rate=sr).resample(frame):
@@ -224,6 +236,92 @@ def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:
                     dst.mux(packet)
             for packet in aus.encode():
                 dst.mux(packet)
+
+
+# The join's gentle grade (2026-12-06, late): later clips drift paler and quieter (60 s: saturation 18 -> 14, sound
+# -43 -> -51 LUFS). Each clip is pulled part of the way back towards clip 1, the pull capped and ramped between the
+# clips' centres, so nothing steps at a join. Saturation and contrast only, around each frame's own luma: matching
+# each channel's mean and spread made later clips milky (LONG_VIDEO.md, Drift).
+SOFT, SAT_CAP, CON_CAP = 0.75, 1.25, 1.08  # pull 75 % of the way; at most ×1.25 saturation, ×1.08 contrast
+LOUD_UP, LOUD_DOWN = 9.0, 6.0  # dB: the most the sound is raised or lowered towards clip 1's
+LUMA = (0.299, 0.587, 0.114)
+
+
+def look(part, skip: int) -> tuple[int, float, float]:
+    """A clip's frame count and the mean saturation (HSV, 0-1) and luma spread of its own frames (every 6th, small)."""
+    import av
+    import numpy as np
+
+    count, sats, spreads = 0, [], []
+    with av.open(str(part)) as src:
+        src.streams.video[0].thread_type = "AUTO"
+        for k, frame in enumerate(src.decode(video=0)):
+            count += 1
+            if k >= skip and (k - skip) % 6 == 0:
+                x = frame.to_ndarray(width=320, height=176, format="rgb24").astype(np.float32) / 255
+                top = x.max(-1)
+                sats.append(float(((top - x.min(-1)) / np.maximum(top, 1e-6)).mean()))
+                spreads.append(float((x @ np.float32(LUMA)).std()))
+    return count, float(np.mean(sats)) if sats else 0.0, float(np.mean(spreads)) if spreads else 0.0
+
+
+def toward(ref: float, x: float, cap: float) -> float:
+    """The factor that takes `x` SOFT of the way to `ref`, within 1/cap..cap (1 when either is ~0)."""
+    import numpy as np
+
+    return float(np.clip(1 + SOFT * (ref / x - 1), 1 / cap, cap)) if ref > 1e-4 and x > 1e-4 else 1.0
+
+
+def ramp(centres: list[float], values: list[float], n: int):
+    """n values: clip 1's up to its centre, straight lines between the clips' centres, the last clip's after its own."""
+    import numpy as np
+
+    return np.interp(np.arange(n), centres, values)
+
+
+def grade(px, sat: float, con: float):
+    """A frame [h, w, 3] uint8 with its colour (distance from its luma) scaled by `sat` and its luma spread around the
+    frame's mean by `con`; unchanged when both are ~1."""
+    import numpy as np
+
+    if abs(sat - 1) < 0.004 and abs(con - 1) < 0.004:
+        return px
+    x = px.astype(np.float32)
+    y = x @ np.float32(LUMA)
+    m = y.mean()
+    x = (x - y[..., None]) * np.float32(sat) + ((y - m) * np.float32(con) + m)[..., None]
+    return np.clip(x + 0.5, 0, 255).astype(np.uint8)
+
+
+def level(sound, starts: list[int], sr: int):
+    """The joined sound [2, samples] levelled slowly towards clip 1's typical loudness (clip 1 runs to starts[1]): the
+    loudness over 6 s windows of 0.4 s blocks, a gain of at most +LOUD_UP / -LOUD_DOWN dB (and none that would lift a
+    block's peak past 0.98) averaged over 3 s and ramped sample by sample, so it never pumps or steps. LTX's sound also
+    fades inside a clip and rises again at the next, which levelling per clip would leave. Silence stays silence."""
+    import numpy as np
+
+    block = max(1, int(0.4 * sr))
+    n = sound.shape[1] // block
+    if n < 2:
+        return sound
+    b = sound[:, :n * block].reshape(sound.shape[0], n, block)
+    power, peak = (b ** 2).mean((0, 2)), np.abs(b).max((0, 2))
+    heard = power > 1e-7  # -70 dB
+    smooth = lambda x, k: np.convolve(x, np.ones(k), "same") / np.convolve(np.ones_like(x), np.ones(k), "same")  # noqa: E731
+    wide = smooth(power * heard, 7) / np.maximum(smooth(heard.astype(float), 7), 1e-9)  # loudness of the heard blocks around
+    db = 10 * np.log10(np.maximum(wide, 1e-12))
+    first = heard[:max(1, (starts[1] if len(starts) > 1 else sound.shape[1]) // block)]
+    if not first.any():
+        return sound
+    ref = float(np.median(db[:len(first)][first]))  # clip 1's typical level: a loud opening or a fade-out moves it little
+    gain = np.clip(ref - db, -LOUD_DOWN, LOUD_UP)
+    room = 20 * np.log10(0.98 / np.maximum(peak, 1e-9))
+    room = np.min([np.roll(np.pad(room, 1, mode="edge"), k)[1:-1] for k in (-1, 0, 1)], axis=0)  # a block and its neighbours
+    gain = np.minimum(smooth(np.where(wide > 1e-7, np.minimum(gain, room), 0.0), 4), room)
+    if np.abs(gain).max() < 0.1:
+        return sound
+    curve = np.interp(np.arange(sound.shape[1]), (np.arange(n) + 0.5) * block, gain)
+    return sound * (10 ** (curve / 20)).astype(np.float32)
 
 
 def mix(pcms: list, starts: list[int], total: int, sr: int, lead: int):

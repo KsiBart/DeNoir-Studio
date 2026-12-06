@@ -162,7 +162,7 @@ class Engine:
             if p.get("anchor"):  # who and where, from the very start: a keyframe inside the repeated second, whose
                 # frames the join drops, so it steers the faces and the place without showing (2026-12-06: faces
                 # 0.68-0.55 ArcFace to the start image over clips 2-5 instead of 0.59-0.49, saturation 16 not 12).
-                # shortcut: measured on a man standing at a ferry railing; check a walking shot before trusting it there
+                # A 60 s walk (2026-12-06, late) kept walking on through new benches and lamps: no pull back at any join.
                 first = load_image(opaque(str(config.UPLOADS / Path(p["anchor"]).name)))
                 start["conditions"].append(LTX2VideoCondition(frames=first, index=(overlap(fps) - 1) // 8 - 1))
         shared = dict(prompt=video_prompt(p.get("prompt")), negative_prompt=p.get("negative_prompt") or DEFAULT_NEGATIVE_PROMPT,

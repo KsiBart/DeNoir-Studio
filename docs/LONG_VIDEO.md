@@ -31,7 +31,8 @@ rows in `ui/js/views/video.js`. Continuity (one shot, not clips): see [Continuit
   dropped. Each clip's sound starts where its first frame is shown, is level-matched to the repeated second (within
   6 dB), and crossfades in over that second's last half (equal gain where the two agree, equal power where not), so it
   takes over exactly where its picture does; a clip whose sound ends early starts 10 ms before the end instead, so
-  there is never a gap. The sound is exactly as long as the picture.
+  there is never a gap. The sound is exactly as long as the picture. Then later clips are eased back towards clip 1's look and
+  loudness (`grade`, `level`; see [Colour and loudness](#colour-and-loudness-and-a-walking-shot-2026-12-06-late)).
 - Memory: every clip is an ordinary engine run, so the queue's memory check (`memory.need`) applies per clip, never
   to the whole length. Only the sound (a few MB) is held in memory while joining.
 
@@ -155,7 +156,68 @@ Read with care: one seed and one scene; the face number also drops when he turns
 
 Not done: FaceFusion face lock on later clips. The anchor already lifts the face match, he spends much of each clip
 turned away (no face to lock), and a per-frame swap over 1,440 frames is minutes of extra work with its own flicker
-risk at 1280×704. Not tried on a walking shot (the anchor could pull a scene that should move on back towards its
-start): check that before trusting it there. Remaining: the scene still slowly brightens and loses some saturation,
-and the sound still fades a few dB over the minute; whisper hears no speech in either version.
+risk at 1280×704. The walking shot and the remaining fade in colour and sound: next section.
 
+## Colour and loudness, and a walking shot (2026-12-06, late)
+
+The two weaknesses left above, fixed gently in the join (`long_video.join`, no extra GPU work, about 8 s more per
+60 s join), and the walking test the anchor still needed.
+
+- **Colour (`look`, `toward`, `ramp`, `grade`).** Each clip's own frames (every 6th, small) give its mean saturation
+  and luma spread. A later clip is pulled 75 % of the way back to clip 1's (`SOFT`), at most ×1.25 saturation
+  (`SAT_CAP`) and ×1.08 contrast (`CON_CAP`), either way; the factor ramps in a straight line between the clips'
+  centres, so nothing steps at a join. Only the colour's distance from each pixel's luma is scaled and the luma's
+  spread around the frame's mean, so brightness stays: the earlier per-channel mean and spread match (Drift, above)
+  is what made clips milky. Checked by eye at full size on both videos: richer, never milky or garish.
+- **Loudness (`level`).** The joined sound is levelled slowly towards clip 1's typical loudness (the median of its
+  3 s loudness): 0.4 s blocks gated at -70 dB, their loudness over 3 s, a gain of at most +9 / -6 dB (`LOUD_UP`,
+  `LOUD_DOWN`) averaged over 1.6 s and ramped sample by sample; never past a peak of 0.98; silence stays silence.
+  Levelling per clip (tried first) fixed the ferry but not LTX's habit, seen on the walk, of fading inside each
+  clip and coming back up at the next; a 6 s window was too slow for it. No pumping on the ferry's steady wind.
+
+### Measured (same clips re-joined, so only the join differs)
+
+Ferry (the 60 s above, 5 clips, before = the join without grade and level):
+
+| Clip | Saturation before → after | Contrast | Loudness (LUFS) | Face |
+|---|---|---|---|---|
+| 1 | 18.2 → 18.5 | 34.2 → 34.4 | -43.4 → -43.4 | 0.77 → 0.77 |
+| 2 | 16.4 → 18.0 | 33.5 → 34.3 | -42.4 → -43.5 | 0.68 → 0.67 |
+| 3 | 14.9 → 17.4 | 32.5 → 33.6 | -43.4 → -43.5 | 0.59 → 0.59 |
+| 4 | 14.8 → 18.1 | 32.4 → 33.6 | -46.2 → -43.6 | 0.59 → 0.59 |
+| 5 | 13.9 → 18.3 | 31.9 → 33.4 | -50.5 → -43.6 | 0.55 → 0.55 |
+
+Seams 1.94 / 0.56 / 0.78 / 1.32 (before 1.94 / 0.57 / 0.78 / 1.40). Sheets: [clips](long-video/continuity/graded60-clips.jpg),
+[sound](long-video/continuity/graded60-sound.png) (flat at -43 to -44 over the minute), `graded60.json`.
+
+Walk, new (M5 Ultra, 1280×704 Best, 24 fps, seed 7, 5 clips, 14.2 min, peak 96.4 GB). Start image: a fictional young
+woman in a green jacket on a park path (Qwen-Image Turbo). Prompt: "The woman walks forward steadily along the park
+path towards the camera, passing benches, lamp posts and trees one after another, autumn leaves drift down, the camera
+tracks backwards in front of her at walking pace, the path stretches on ahead, soft afternoon light".
+
+| Clip | Saturation before → after | Contrast | Loudness (LUFS) | Face |
+|---|---|---|---|---|
+| 1 | 52.1 → 52.5 | 23.0 → 23.2 | -36.0 → -43.9 | 0.41 |
+| 2 | 47.9 → 51.5 | 21.1 → 22.3 | -51.5 → -49.5 | 0.35 |
+| 3 | 43.8 → 49.9 | 19.4 → 20.8 | -54.1 → -49.3 | 0.29 |
+| 4 | 40.9 → 48.6 | 19.1 → 20.6 | -57.7 → -50.6 | 0.32 |
+| 5 | 38.3 → 46.6 | 18.0 → 19.4 | -56.9 → -50.1 | 0.28 |
+
+- **The anchor does not pull the walk back.** She walks on for the whole minute; benches, lamp posts and trees pass
+  and new ones come (sheet every 4 s: [walk60-every4s.jpg](long-video/continuity/walk60-every4s.jpg)). The
+  picture's likeness to the start image (correlation of small grey frames) falls steadily, 0.77 / 0.60 / 0.51 / 0.40
+  by quarter, with no rise after any join (after minus before each join: -0.07, +0.01, +0.01, -0.04):
+  [walk60-likeness.png](long-video/continuity/walk60-likeness.png). Joins invisible (seams 0.84-1.03):
+  [joins](long-video/continuity/walk60-graded-joins.jpg). So the anchor stays at full strength for every prompt.
+- **What does drift on a walk:** the trees turn more autumnal and warmer over the minute (the prompt's "autumn
+  leaves"), and her face drifts more than the ferry man's (0.41 to 0.28; she is small in the frame, so the number is
+  low from the start). Saturation fell 52 to 38 before the join's grade, 52 to 47 after it (the cap holds it back).
+- **Sound:** clip 1 came out as a ringing tone that dies away to silence by 10 s, then wind from clip 2 on: the hum
+  the hidden sound sentence does not always prevent (Continuity, above). Every later clip also fades about 13 dB
+  inside itself and comes back up at the next join. Levelling holds clips 2-3 flat at -49 and clips 4-5 within
+  -46 to -57 instead of -53 to -66 (the +9 dB cap). Sheets: [before](long-video/continuity/walk60-sound.png),
+  [after](long-video/continuity/walk60-graded-sound.png); numbers `walk60.json`, `walk60-graded.json`.
+
+Not fixed: the fade inside each clip and its rise at the next join where it is deeper than 9 dB (raising quiet wind
+more would raise its noise), and the occasional tone in clip 1; both come from LTX's sound, not the join. One seed and
+one scene each, as before.
