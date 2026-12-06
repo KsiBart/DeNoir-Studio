@@ -103,7 +103,7 @@ def prep():
     import mlx.core as mx
     import torch
     from diffusers import AutoencoderKLLTX2Audio, AutoencoderKLLTX2Video
-    from ltx_core_mlx.model.audio_vae.processor import AudioProcessor
+    from atelier.engines.mlx_video.vendor.ltx_core_mlx.model.audio_vae.processor import AudioProcessor
 
     mx.set_default_device(mx.cpu)
     snap = snapshot()

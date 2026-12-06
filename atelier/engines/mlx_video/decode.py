@@ -20,15 +20,15 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 import torch
-from ltx_core_mlx.model.audio_vae.audio_vae import AudioMidBlock, AudioUpBlock, AudioVAEDecoder, PerChannelStatistics, WrappedConv2d
-from ltx_core_mlx.model.audio_vae.bwe import HannSincResampler, MelSTFT, VocoderWithBWE
-from ltx_core_mlx.model.audio_vae.vocoder import Activation1d, BigVGANVocoder
-from ltx_core_mlx.model.upsampler.model import LatentUpsampler
-from ltx_core_mlx.model.video_vae.convolution import Conv3dBlock
-from ltx_core_mlx.model.video_vae.normalization import pixel_norm
-from ltx_core_mlx.model.video_vae.resnet import ResBlockStage
-from ltx_core_mlx.model.video_vae.sampling import DepthToSpaceUpsample, pixel_shuffle_3d, unpatchify_spatial
-from ltx_core_mlx.model.video_vae.video_vae import VideoDecoder
+from .vendor.ltx_core_mlx.model.audio_vae.audio_vae import AudioMidBlock, AudioUpBlock, AudioVAEDecoder, PerChannelStatistics, WrappedConv2d
+from .vendor.ltx_core_mlx.model.audio_vae.bwe import HannSincResampler, MelSTFT, VocoderWithBWE
+from .vendor.ltx_core_mlx.model.audio_vae.vocoder import Activation1d, BigVGANVocoder
+from .vendor.ltx_core_mlx.model.upsampler.model import LatentUpsampler
+from .vendor.ltx_core_mlx.model.video_vae.convolution import Conv3dBlock
+from .vendor.ltx_core_mlx.model.video_vae.normalization import pixel_norm
+from .vendor.ltx_core_mlx.model.video_vae.resnet import ResBlockStage
+from .vendor.ltx_core_mlx.model.video_vae.sampling import DepthToSpaceUpsample, pixel_shuffle_3d, unpatchify_spatial
+from .vendor.ltx_core_mlx.model.video_vae.video_vae import VideoDecoder
 from mlx.utils import tree_flatten, tree_unflatten
 
 CACHE_GB = 2.0  # see decode_video

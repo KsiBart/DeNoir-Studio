@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-pytest.importorskip("ltx_core_mlx")
+pytest.importorskip("mlx.core")
 
 import mlx.core as mx  # noqa: E402
 import numpy as np  # noqa: E402
