@@ -1,7 +1,7 @@
 // Small DOM helpers shared by all views. No framework: `h(tag, props, ...children)` builds elements.
 
 import { api, jobsOf, likeness as scoresOf, state, teamOf } from "./store.js";
-import { button, closeEsc, emptyState, faceLockNote, fmt, jobTime, kindLabel, likeness, modelName, rovingFocus, trashResult } from "./kit.js";
+import { button, closeEsc, emptyState, faceLockNote, fmt, icon, jobTime, kindLabel, likeness, modelName, player, rovingFocus, trashResult } from "./kit.js";
 import { lightboxActions, nth, plainPrompt } from "./views/studio.js";
 
 export function h(tag, props = {}, ...children) {
@@ -140,7 +140,7 @@ export function dropZone({ label, accept = "image/*", hint = "", value = null, o
 const galleryFiles = (video) => jobsOf("").filter((j) => (j.state === "done" || j.state === "cancelled") && j.outputs.length)
   .flatMap((j) => j.outputs.map((out, i) => ({ j, i, out }))).filter((x) => video || !isVideo(x.out));
 
-// "Drop a photo, Choose… or Gallery…": the slot's words, the Gallery link only while it has something to give.
+// "Drop, Choose… or Gallery…": the slot's words, the Gallery link only while it has something to give.
 // onPick(names): upload names, one unless `max` > 1.
 export function chooseLine(lead, choose, onPick, opts) {
   const c = h("button", { type: "button", class: "link-btn", onclick: choose }, "Choose…"), g = galleryLink(onPick, opts);
@@ -152,6 +152,8 @@ export function galleryLink(onPick, { video = false, max = 1, label = "Gallery�
   return h("button", { type: "button", class: cls, "aria-haspopup": "dialog", onclick: async () => { const names = await pickFromGallery({ video, max }); if (names.length) onPick(names); } }, label);
 }
 
+const pickedJobs = new Map(); // upload name -> the result it was copied from, so a slot can name it ("Pick · Today 15:18")
+export const pickedFrom = (name) => pickedJobs.get(name);
 // The picker sheet (board "Pick from Gallery"): the Gallery's tiles, arrows move, ↩ or a click picks (with `max` > 1
 // they toggle and the button adds them), esc closes. The pick is copied server-side (POST /api/jobs/{id}/use): the
 // slot gets an ordinary upload name, as if the file had been dropped. Resolves to [] when closed.
@@ -171,7 +173,7 @@ export function pickFromGallery({ video = false, max = 1 } = {}) {
     const use = async (list) => {
       if (busy || !list.length) return;
       busy = true; dlg.classList.add("busy"); sync();
-      try { end(await Promise.all(list.map((x) => api.useResult(x.j.id, x.i).then((r) => r.name)))); }
+      try { end(await Promise.all(list.map((x) => api.useResult(x.j.id, x.i).then((r) => (pickedJobs.set(r.name, x.j), r.name))))); }
       catch (e) { busy = false; dlg.classList.remove("busy"); sync(); toast(e.message, true); }
     };
     const choose = (x) => {
@@ -188,8 +190,8 @@ export function pickFromGallery({ video = false, max = 1 } = {}) {
         "aria-label": [what, vid && "video", x.j.outputs.length > 1 && `${x.i + 1} of ${x.j.outputs.length}`].filter(Boolean).join(", "), onclick: () => choose(x) },
       vid ? h("img", { src: `/api/jobs/${x.j.id}/poster?index=${x.i}`, loading: "lazy", alt: "" }) : media(x.out),
       h("span", { class: "g-ck", "aria-hidden": "true", html: CHECK_ICON }),
-      vid && h("span", { class: "g-br" }, h("span", { class: "g-pill" }, "Video")),
-      h("span", { class: "g-cap", "aria-hidden": "true" }, h("b", {}, what), h("small", {}, fmt.date(x.j.finished || x.j.created))));
+      vid && h("span", { class: "g-br" }, h("span", { class: "g-pill" }, icon("play"), (x.j.params.duration ?? x.j.params.seconds) ? fmt.duration(x.j.params.duration ?? x.j.params.seconds) : "Video")), // the Gallery's own tile badge (R4 #87)
+      h("span", { class: "g-cap", "aria-hidden": "true" }, h("b", {}, what), h("small", {}, [modelName(x.j.model), fmt.date(x.j.finished || x.j.created)].filter(Boolean).join(" · "))));
     };
     let shown = 0;
     const more = () => { // a page at a time, as the list scrolls
@@ -202,8 +204,9 @@ export function pickFromGallery({ video = false, max = 1 } = {}) {
     const body = h("div", { class: "gpick-body", onscroll: () => body.scrollTop + body.clientHeight > body.scrollHeight - 400 && more() });
     grid.addEventListener("focusin", (e) => e.target.dataset.n >= shown - 12 && more()); // arrows near the end bring the next page
     dlg.append(
+      // a sheet that commits closes with Cancel only (R4 #46)
       h("div", { class: "gpick-head" }, h("h2", { id: "gpick-title" }, "Pick from Gallery"),
-        h("small", {}, `${video ? "Pictures and videos" : "Pictures"}, newest first${many ? ` · up to ${max}` : ""}`), closeEsc(() => end([]))),
+        h("small", {}, `${video ? "Pictures and videos" : "Pictures"}, newest first${many ? ` · up to ${max}` : ""}`)),
       body,
       h("div", { class: "sheet-acts" }, h("small", { class: "gpick-keys", "aria-hidden": "true" }, many ? "← → ↑ ↓ move · ↩ select · esc close" : "← → ↑ ↓ move · ↩ pick · esc close"),
         button("secondary", "Cancel", { onClick: () => end([]) }), add));
@@ -213,7 +216,7 @@ export function pickFromGallery({ video = false, max = 1 } = {}) {
     dlg.addEventListener("keydown", (e) => { if (many && e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); use(picked); } }, true); // before the grid's ↩ toggles a tile
     document.body.append(dlg);
     dlg.showModal();
-    (grid.querySelector(".g-tile") || dlg.querySelector(".close-esc")).focus();
+    (grid.querySelector(".g-tile") || dlg.querySelector(".sheet-acts .bt")).focus();
   });
 }
 const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
@@ -234,7 +237,7 @@ const HEART_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" 
 // From the Gallery (Quick Look, board G3): `open` {label(job), run(job, index)} is the main button instead of Reuse
 // settings ("Open in Image"); `walk` {list() -> jobs as shown, label(job) -> "Today", onMove(job), focus(job) -> element to
 // focus on close} makes ← → step through the Gallery's results and ↑ ↓ through a run's files, with a filmstrip of the
-// neighbours; `favourite` adds the Favourite toggle (⌘L).
+// neighbours. Favourite (⌘L) sits with Download and Show in Finder everywhere (R4 #8); `favourite` is kept for callers.
 export function lightbox(job, { onReuse, index = 0, back = document.activeElement, open, walk, favourite } = {}) {
   const p = job.params, many = job.outputs.length > 1, path = job.outputs[index] || "";
   const opts = { onReuse, open, walk, favourite };
@@ -246,7 +249,7 @@ export function lightbox(job, { onReuse, index = 0, back = document.activeElemen
     else if (walk && many && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); go(e.key === "ArrowUp" ? -1 : 1); }
     else if (many && !walk && e.key === "ArrowLeft") go(-1);
     else if (many && !walk && e.key === "ArrowRight") go(1);
-    else if (favourite && e.metaKey && e.key.toLowerCase() === "l") { e.preventDefault(); favBtn.click(); }
+    else if (e.metaKey && e.key.toLowerCase() === "l") { e.preventDefault(); favBtn.click(); }
     else if (e.key === "Backspace" && e.metaKey) { e.preventDefault(); trash(); }
     else if (e.key === "Tab") { // focus stays inside
       const f = [...box.querySelectorAll("button:not(:disabled), a[href], [tabindex='0']")].filter((x) => x.offsetParent);
@@ -294,7 +297,7 @@ export function lightbox(job, { onReuse, index = 0, back = document.activeElemen
   const { change, make } = lightboxActions(job, index, () => close(false));
   const prompt = plainPrompt(p);
   let on = !!p.favourite;
-  const favBtn = favourite && h("button", { type: "button", class: "bt bt-secondary lb-fav", "aria-pressed": String(on), title: "Favourite (⌘L)", "aria-keyshortcuts": "Meta+L",
+  const favBtn = h("button", { type: "button", class: "bt bt-secondary lb-fav", "aria-pressed": String(on), title: "Favourite (⌘L)", "aria-keyshortcuts": "Meta+L",
     html: `${HEART_ICON}<span>Favourite</span><kbd aria-hidden="true">⌘L</kbd>`,
     onclick: () => { on = !on; favBtn.setAttribute("aria-pressed", String(on)); api.favourite(job.id, on).catch((e) => { on = !on; favBtn.setAttribute("aria-pressed", String(on)); toast(e.message, true); }); } });
   // the neighbours as a filmstrip: where you are, and a click away
@@ -314,22 +317,23 @@ export function lightbox(job, { onReuse, index = 0, back = document.activeElemen
   const box = h("div", { class: `lightbox${job.kind === "remove_background" ? " cutout" : ""}${strip ? " walk" : ""}`, role: "dialog", "aria-modal": "true", "aria-label": "Result",
     onclick: (e) => { if (e.target === box) close(); } },
     h("div", { class: "media", onclick: (e) => { if (e.target.classList.contains("media")) close(); } },
-      path ? media(path, { controls: true, large: true }) : h("p", {}, job.error || "No output"),
+      path ? (isVideo(path) ? player(media(path, { large: true })) : media(path, { large: true })) : h("p", {}, job.error || "No output"), // the app's own player bar (R4 #48)
       closeEsc(() => close(), { cls: "lb-close" }),
-      where, favBtn, arrows, strip),
+      where, arrows, strip),
     h("aside", {},
       prompt && h("section", {},
         h("div", { class: "lb-head" }, h("span", { class: "lb-label" }, "Prompt"),
           button("quiet", "Copy", { icon: "copy", compact: true, cls: "lb-copy", title: "Copy the prompt",
             onClick: () => navigator.clipboard.writeText(prompt).then(() => toast("Prompt copied"), (e) => toast(e.message, true)) })),
         h("p", { class: "lb-prompt" }, prompt)),
-      main && h("div", { class: "lb-main" }, main),
-      // words, not two bare icons (G3)
-      h("div", { class: "lb-files" }, downloadButton(job, { index, label: "Download", cls: "bt bt-secondary" }),
-        button("secondary", "Show in Finder", { icon: "finder", onClick: () => api.reveal(job.id).catch((e) => toast(e.message, true)) })),
+      // the same order as Gallery Info and the ⋯ menus (R4 #8): facts, Open in, hand-offs, Favourite · Download · Show in Finder, Trash
       h("dl", { class: "lb-details" }, rows.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, String(v))))),
+      main && h("div", { class: "lb-main" }, main),
       change.length > 0 && h("section", {}, h("h3", { class: "lb-label" }, "Change this picture"), h("div", { class: "lb-grid" }, change)),
       make.length > 0 && h("section", {}, h("h3", { class: "lb-label" }, "Make something new"), h("div", { class: "lb-grid" }, make)),
+      // words, not two bare icons (G3)
+      h("div", { class: "lb-files" }, favBtn, downloadButton(job, { index, label: "Download", cls: "bt bt-secondary" }),
+        button("secondary", "Show in Finder", { icon: "finder", onClick: () => api.reveal(job.id).catch((e) => toast(e.message, true)) })),
       h("span", { class: "grow" }),
       path && button("danger", "Move to Trash", { icon: "trash", cls: "lb-trash", kbd: "⌘⌫", title: "Move this result to the Trash (you can undo)", onClick: trash })),
   );

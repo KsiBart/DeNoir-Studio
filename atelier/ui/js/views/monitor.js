@@ -184,7 +184,10 @@ const METRICS = [
     read: (s, job) => { const busy = (s.gpu_util ?? 0) >= 20, k = job && kindLabel(job.kind); return job && memWait(job) ? `Waiting: the ${k} job can't load yet` : job ? (busy ? `Busy with the ${k} job` : `${k} job: loading or between steps`) : busy ? "Busy with other apps" : "Idle"; } },
   { name: "GPU memory", frac: (s) => (s.gpu_mem_used ?? 0) / s.gpu_limit,
     value: (s) => [gb(s.gpu_mem_used ?? 0), ` of ${num(s.gpu_limit)}`],
-    read: (s) => { const free = Math.max(0, s.gpu_limit - (s.gpu_mem_used ?? 0)); return low(free, s.gpu_limit) ? `Running low · ${gb(free)} free` : free / s.gpu_limit > 0.3 ? `Plenty free · ${gb(free)}` : `${gb(free)} free`; } },
+    // a job waiting for memory: the same figure as its card ("needs 34 GB more"), never "Plenty free" beside it (R4 #38)
+    warn: (s, job) => job && memWait(job),
+    read: (s, job) => { if (job && memWait(job)) return `Not enough for ${modelName(job.model)} · needs ${waitInfo(job).more} GB more`;
+      const free = Math.max(0, s.gpu_limit - (s.gpu_mem_used ?? 0)); return low(free, s.gpu_limit) ? `Running low · ${gb(free)} free` : free / s.gpu_limit > 0.3 ? `Plenty free · ${gb(free)}` : `${gb(free)} free`; } },
   { name: "Memory", more: " (RAM)", frac: (s) => s.ram_used / s.ram_total,
     value: (s) => [gb(s.ram_used), ` of ${num(s.ram_total)}`],
     read: (s) => { const free = s.ram_total - s.ram_used; return low(free, s.ram_total) ? `Running low · ${gb(free)} free` : `${gb(free)} free`; } },
@@ -218,6 +221,7 @@ function graphTiles() {
       const [big, small] = t.m.value(s);
       t.value.replaceChildren(big, h("small", {}, small));
       t.read.textContent = t.m.read(s, job);
+      t.el.classList.toggle("warn", !!t.m.warn?.(s, job));
       t.canvas.setAttribute("aria-label", `${t.m.name}${t.m.more || ""}: ${big}${small}. ${t.read.textContent}. Graph of the last 3 minutes${spans.length ? ", jobs shaded" : ""}.`);
       spark(t.canvas, hist, t.m.frac, spans, t.m.smooth);
     }
@@ -229,8 +233,8 @@ function graphTiles() {
   return { el: h("div", { class: "mon-tiles" }, tiles.map((t) => t.el)), collecting, render };
 }
 
-// One graph: the samples by time (newest at the right edge), jobs that ran shaded behind with a dashed line where each
-// started, a gradient line and area. `smooth`: average over that many samples (GPU load jumps 0–100% every second).
+// One graph: the samples by time over the card's full width ("3 min ago … now"), the time not collected yet faintly
+// filled at the left, jobs that ran shaded behind (no dashed start lines: they read as a glitch, R4 #40), a gradient line and area. `smooth`: average over that many samples (GPU load jumps 0–100% every second).
 function spark(canvas, samples, frac, spans = [], smooth = 1) {
   const dpr = window.devicePixelRatio || 1;
   const w = Math.round(canvas.clientWidth * dpr), hgt = Math.round(canvas.clientHeight * dpr);
@@ -243,20 +247,14 @@ function spark(canvas, samples, frac, spans = [], smooth = 1) {
   const end = samples.at(-1).at;
   const x = (t) => w * (1 - (end - t) / WINDOW);
   const y = (v) => hgt - 2 * dpr - Math.max(0, Math.min(1, v)) * (hgt - 6 * dpr);
+  ctx.fillStyle = css.getPropertyValue("--text") || "#fff";
+  const before = x(samples[0].at);
+  if (before > 0) { ctx.globalAlpha = 0.03; ctx.fillRect(0, 0, before, hgt); } // not collected yet
   for (const [a, b] of spans) {
-    const x0 = Math.max(0, x(a)), x1 = Math.min(w, x(b));
+    const x0 = Math.max(before, x(a)), x1 = Math.min(w, x(b));
     if (x1 <= x0) continue;
     ctx.globalAlpha = 0.06;
-    ctx.fillStyle = css.getPropertyValue("--text") || "#fff";
     ctx.fillRect(x0, 0, Math.max(x1 - x0, dpr), hgt);
-    if (x(a) >= 0) {
-      ctx.globalAlpha = 0.7;
-      ctx.strokeStyle = css.getPropertyValue("--accent") || "#a78bfa";
-      ctx.lineWidth = dpr;
-      ctx.setLineDash([2 * dpr, 3 * dpr]);
-      ctx.beginPath(); ctx.moveTo(x0 + dpr / 2, 0); ctx.lineTo(x0 + dpr / 2, hgt); ctx.stroke();
-      ctx.setLineDash([]);
-    }
   }
   ctx.globalAlpha = 1;
   if (samples.length < 2) return;
@@ -348,7 +346,8 @@ function memoryCard() {
 }
 
 // ---- m4–m6: the jobs list --------------------------------------------------------------------------------------
-const FILTERS = [["all", "All", () => true], ["running", "Running", (j) => j.state === "running"], ["waiting", "Waiting", (j) => j.state === "queued"], ["failed", "Didn't finish", failed]];
+// a job waiting for memory is counted under Waiting, as its pill says
+const FILTERS = [["all", "All", () => true], ["running", "Running", (j) => j.state === "running" && !memWait(j)], ["waiting", "Waiting", (j) => j.state === "queued" || (j.state === "running" && memWait(j))], ["failed", "Didn't finish", failed]];
 const LIMIT = 50;
 const LOG = { label: "Show log", run: () => api.open("logs").catch((e) => toast(e.message, true)) };
 

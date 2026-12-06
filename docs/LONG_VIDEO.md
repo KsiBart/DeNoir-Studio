@@ -7,12 +7,14 @@ rows in `ui/js/views/video.js`. Continuity (one shot, not clips): see [Continuit
 
 ## What the client sees
 
-- **Video → Clip → Length**: 3 s, 5 s, 8 s, 10 s and now **15 s** (one clip). A new row **Long**: 20 s, 30 s, 45 s,
-  1 min, 1.5 min. The line under Generate says "60 s, 5 clips joined · … · about N min".
-- While it runs: "Making your video · clip 2 of 4" with that clip's Draft / Upscale / Refine steps; the bar and the
+- **Video → Clip → Length** (one chip row since r4): 3 s, 5 s, 10 s, 15 s (one clip), 30 s, 1 min, 1 min 30 s.
+  Past the model's longest clip a note under the row says "Joined from 5 clips" (60 s), counted by the same plan.
+- While it runs: "Video · clip 2 of 5" with that clip's Draft / Upscale / Refine steps; the bar and the
   time left cover the whole video. Stop works at any time.
 - The result is one MP4 in the strip and the Gallery. Stop during clip 2 or later, or a clip that fails, keeps the
-  clips already made as the result, with a line above its buttons: "Stopped during clip 3 of 5: kept the first 24 s".
+  clips already made as the result, with a line under its caption: "Stopped · 24 s kept (2 of 5 clips) · during clip
+  3 of 5" (24 s: the kept clips' real joined length, each repeated second counted once), and "Make the rest · n clips"
+  on the bar, n counted by the plan for the missing seconds.
 
 ## How it is made
 

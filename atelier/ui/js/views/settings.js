@@ -46,7 +46,7 @@ const row = (name, hint, ...ctl) =>
 const fullRow = (...children) => h("div", { class: "set-row full set-sub" }, children);
 
 // Keys that follow this Mac unless the user changed them: a quiet "Auto" tag, or "Custom" with a full-size way back
-const autoKeys = () => [...Object.keys(state.settings.tier.recommended), "parallel_jobs"];
+const autoKeys = () => [...Object.keys(state.settings.tier.recommended), "parallel_jobs", "low_memory"]; // low_memory: "auto" unless set (R4 #42)
 const custom = (key) => state.settings.overridden.includes(key);
 const autoTag = (key) => custom(key) ? h("span", { class: "set-tag custom" }, "Custom") : h("span", { class: "set-tag", title: "Picked for this Mac" }, "Auto");
 const resetLink = (key) => custom(key) && h("button", { class: "set-link", "data-fk": `reset-${key}`, onclick: () => save({ [key]: null }) }, "Reset to Auto");
@@ -132,9 +132,13 @@ function folder(key, title, hint, what) {
         button("secondary", "Change…", { onClick: change, attrs: { "data-fk": `change-${key}` } }),
         button("secondary", "Show in Finder", { onClick: () => api.open(what), attrs: { "data-fk": `show-${key}` } }))),
     where,
+    // the bar's legend, colour by colour (R4 #90): "147 GB models · 606 GB other · 242 GB free"
     f && h("div", { class: "set-usage" },
-      h("span", {}, used != null && h("b", {}, size(used)), used != null && ` used by ${what === "models" ? "models" : "results"}`),
-      h("span", {}, `${size(f.free)} free of ${size(f.total)} on ${f.drive}`)),
+      h("span", { class: "set-legend" },
+        used != null && [h("i", { style: `background:${tone}` }), h("b", {}, size(used)), ` ${what === "models" ? "models" : "results"}`],
+        h("i", { class: "other" }), `${size(Math.max(0, f.total - f.free - (used || 0)))} other`,
+        h("i", { class: "free" }), `${size(f.free)} free`),
+      h("span", {}, `of ${size(f.total)} on ${f.drive}`)),
     f && h("div", { class: "set-bar", role: "img", "aria-label": `${size(f.total - f.free)} of ${size(f.total)} used on ${f.drive}` },
       h("i", { style: `width:${Math.min(100, (used || 0) / f.total * 100)}%;background:${tone}` }),
       h("i", { class: "other", style: `width:${Math.max(0, (f.total - f.free - (used || 0)) / f.total * 100)}%` })),
@@ -223,14 +227,18 @@ function networkBody(rerender) {
 // Prompt helper (prompt_helper.py, board "Proposed v2 · Prompt helper"): off by default; an OpenAI-style server's address,
 // Test connection (GET /api/prompts/helper: models loaded, no model loaded, or nothing answers), the model, the wait,
 // and memory, which matters only for a helper on this Mac.
-let helper = null, testing = false; // the last test's answer; a test in flight
+let helper = null, testing = false, tested = null; // the last test's answer; a test in flight; {text, ok, until}: its result, shown 5 s (R4 #43)
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ""; } };
 const TESTED = { ok: ["Connected", "ok"], no_model: ["No model loaded", "warn"], unreachable: ["Unreachable", "err"], timeout: ["Timed out", "err"], error: ["Error", "err"] };
 async function testHelper(rerender) {
   testing = true;
   rerender();
+  const t0 = performance.now();
   try { helper = await api.promptHelper(); } catch (e) { helper = { state: "error", message: e.message, models: [] }; }
   testing = false;
+  const ok = helper.state === "ok";
+  tested = { ok, text: ok ? `✓ Answered in ${performance.now() - t0 < 100 ? "<0.1" : ((performance.now() - t0) / 1000).toFixed(1)} s` : `✗ ${TESTED[helper.state]?.[0] || "Error"}`, until: Date.now() + 5000 };
+  setTimeout(() => { if (tested && Date.now() >= tested.until) { tested = null; rerender(); } }, 5100);
   rerender();
 }
 
@@ -259,34 +267,24 @@ function helperBody(rerender) {
   const free = sys ? sys.ram_total - sys.ram_used : null;
   const enough = free != null && free - Math.max(16 * GB, sys.ram_total * 0.1) >= 32 * GB;
   return [
-    ...group(null, row("Enhance prompts", `Adds an Enhance button by the prompt on Image and Video.${v.prompt_helper ? "" : " Off until you turn it on."}`, toggle("prompt_helper", "Enhance prompts"))),
+    ...group(null, row("Improve prompts", `Adds an Improve prompt button by the prompt on Image and Video.${v.prompt_helper ? "" : " Off until you turn it on."}`, toggle("prompt_helper", "Improve prompts"))),
     ...group("Server",
       row("Address", "Any OpenAI-style server, such as Strata. 127.0.0.1 means this Mac.", address),
       !local && host && fullRow(h("div", { class: "banner set-remote", role: "note" }, h("span", {}, h("b", {}, "Remote address. "),
-        `Prompts you enhance will be sent to ${host}, another computer. Nothing else leaves this Mac. Use 127.0.0.1 to keep everything here.`))),
+        `Prompts you improve will be sent to ${host}, another computer. Nothing else leaves this Mac. Use 127.0.0.1 to keep everything here.`))),
       row("Connection", testing ? "Asking the helper…" : helper?.message || "Not tested yet.",
         word && pill(null, { label: word, tone }),
+        tested && Date.now() < tested.until && h("span", { class: `set-tested${tested.ok ? "" : " err"}`, role: "status", "aria-live": "polite" }, tested.text),
         button("secondary", "Test connection", { disabled: testing, onClick: () => testHelper(rerender), attrs: { "data-fk": "helper-test" } })),
       row("Model", "The models the server has loaded right now.", pick),
       row("Wait for an answer", "Large models think longer.",
         segmented("prompt_helper_timeout", "Wait for an answer", [30, 60, 120], { text: (s) => (s < 120 ? `${s} s` : `${s / 60} min`) }))),
     ...group("Memory", local
       ? row(free == null ? "Memory" : `${Math.round(free / GB)} GB free of ${Math.round(sys.ram_total / GB)} GB`,
-        "A helper on this Mac shares memory with the image and video models. Enhance warns when less than 32 GB is free; it never loads or closes the helper's model.",
+        "A helper on this Mac shares memory with the image and video models. Improve prompt warns when less than 32 GB is free; it never loads or closes the helper's model.",
         free != null && pill(null, { label: enough ? "Enough" : "Low", tone: enough ? "ok" : "warn" }))
       : row("Not checked", `A remote helper uses the memory of ${host || "its own computer"}, not this Mac's.`)),
   ];
-}
-
-// "today at 11:14", "yesterday at 09:02", "3 Dec at 18:40"
-function whenText(sec) {
-  const d = new Date(sec * 1000), now = new Date();
-  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); // 11:14, as the design has it
-  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((day(now) - day(d)) / 864e5);
-  if (days === 0) return `today at ${time}`;
-  if (days === 1) return `yesterday at ${time}`;
-  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() && { year: "numeric" }) })} at ${time}`;
 }
 
 // Release notes as a short list: their bullet lines (markdown), at most five
@@ -295,7 +293,7 @@ const noteLines = (notes) => notes.split("\n").map((l) => l.trim()).filter((l) =
 // One "About" section: the version and its update, the automatic checks, and help (logs, settings file, source)
 function aboutBody() {
   const a = state.updates?.app, name = brandName();
-  const logo = h("img", { class: "set-logo", src: "brand/logo.svg", alt: "" });
+  const logo = h("img", { class: "set-logo", src: "brand/logo-small.svg", alt: "" });
   let top;
   if (a?.updating) top = [row(h("span", { class: "set-big" }, "Updating…"), `Downloading the new version and its packages. ${name} restarts when done.`)];
   else if (a?.available) {
@@ -327,7 +325,7 @@ function aboutBody() {
   return [
     h("div", { class: "set-group" }, top),
     ...group("Automatic checks",
-      row("App updates", `On launch and every 6 hours. Nothing downloads until you choose Update.${a?.checked ? ` Last checked ${whenText(a.checked)}.` : ""}`,
+      row("App updates", `On launch and every 6 hours. Nothing downloads until you choose Update.${a?.checked ? ` Last checked: ${fmt.date(a.checked)}.` : ""}`,
         check, toggle("check_updates", "Check for app updates")),
       row("Model news", "New weights for your models and new releases from their publishers, twice a day.", toggle("check_model_updates", "Check for model news"))),
     ...group("Help",
@@ -355,7 +353,7 @@ function lowMemoryHint() {
   return "Reads big models from the drive while they run, so they fit a Mac with little memory. Slower. Auto: only for models this Mac can't hold." +
     (using.length ? ` In use now: ${using.join(", ")}.` : "");
 }
-// Opens Settings at one section ("helper" from the Enhance card's Open Settings)
+// Opens Settings at one section ("helper" from the Improve prompt card's Open Settings)
 export const openSettings = (id) => { section = id; location.hash = "settings"; };
 let whyOpen = false; // "Why up to 3 on this Mac" stays open across re-renders
 const SEARCH_ICON = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>';
@@ -376,7 +374,7 @@ function sectionBody(id, rerender) {
           tuned("Keep models loaded", "The next job starts instantly. Off frees memory when you switch between image, video and face swap.", "keep_models_loaded", toggle("keep_models_loaded", "Keep models loaded")),
           tuned("Image model precision", "Full is best quality; 8-bit and 4-bit use less memory.", "image_precision", segmented("image_precision", "Image model precision")),
           tuned("Video memory saver", "Moves idle parts of the video model off the GPU. Slower, needs far less memory.", "video_cpu_offload", toggle("video_cpu_offload", "Video memory saver")),
-          row("Low-memory mode", lowMemoryHint(), segmented("low_memory", "Low-memory mode"))),
+          tuned("Low-memory mode", lowMemoryHint(), "low_memory", segmented("low_memory", "Low-memory mode"))),
         ...group("Jobs",
           tuned("Jobs at once", h("span", {}, "1 runs jobs one after another. 2 or 3 let image, video and face swap overlap; each runs slower.",
             h("details", { class: "set-why", open: whyOpen, ontoggle: (ev) => (whyOpen = ev.target.open) }, h("summary", {}, e.max > 1 ? `Why up to ${e.max} on this Mac` : "Why only 1 on this Mac"),
@@ -384,7 +382,7 @@ function sectionBody(id, rerender) {
                 `image ${e.peaks_gb.image} GB and face swap ${e.peaks_gb["face swap"]} GB; two of the same kind never run together. ${e.cpu_cores} CPU cores.`))),
           "parallel_jobs", segmented("parallel_jobs", "Jobs at once", [1, 2, 3], { disabled: (n) => n > e.max, title: (n) => n > e.max ? "More than this Mac's memory holds" : null, text: String }))),
         ...group("Face swap",
-          row("Runs on", "Neural Engine is about 3× faster. With “Enhance face detail” on, the CPU is used instead.", segmented("face_swap_execution", "Face swap runs on")),
+          row("Runs on", "Neural Engine is about 3× faster. With “Sharpen face detail” on, the CPU is used instead.", segmented("face_swap_execution", "Face swap runs on")),
           row("Model", "HyperSwap looks most natural; inswapper is the classic. Downloads on first use.", select("face_swap_model", "Face swap model"))),
       ];
     }

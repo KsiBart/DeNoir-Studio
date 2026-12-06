@@ -6,7 +6,8 @@ prompt beside the user's (clip_prompt; the user's prompt is never changed). The 
 second, matches the sound's level and crossfades it, so a join never clicks.
 
 params.frames is the whole length (frames - 1 = seconds × fps); the job records params.segments (how many clips).
-Stop, or a clip that fails, keeps the clips already finished as the result, with params.long_note saying so.
+Stop, or a clip that fails, keeps the clips already finished as the result, with params.long_note saying so
+("Stopped · 30 s kept (2 of 4 clips)"), params.kept_clips (2) and params.duration (the kept length).
 Memory: each clip is an ordinary engine run, so the queue checks memory per clip (memory.need), never for the length.
 """
 
@@ -113,14 +114,14 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
     except Cancelled:
         if not parts:
             raise
-        note = f"Stopped during clip {len(parts) + 1} of {n}: kept the first {seconds(lengths[:len(parts)], fps)}"
+        note = f"Stopped · {kept(lengths, len(parts), fps)}"
     except Exception as e:  # noqa: BLE001 - a failed clip keeps the finished ones
         if not parts:
             raise
         from .crashlog import log
 
         log.warning("job %s: clip %d of %d failed", job.id, len(parts) + 1, n, exc_info=True)
-        note = f"Clip {len(parts) + 1} of {n} failed ({friendly_error(e)}): kept the first {seconds(lengths[:len(parts)], fps)}"
+        note = f"Clip {len(parts) + 1} of {n} didn't finish ({friendly_error(e)}) · {kept(lengths, len(parts), fps)}"
     finally:
         for f in (tail, made and config.UPLOADS / made):
             if f:
@@ -133,13 +134,27 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
     finally:
         for part in parts:
             part.unlink(missing_ok=True)
+    job.params["duration"] = joined(lengths[:len(parts)], fps) / fps  # the kept length (the real joined frames), the same on tile, player and note
     if note:
         job.params["long_note"] = note
+        job.params["kept_clips"] = len(parts)  # stopped or failed in clip kept_clips + 1 of segments
     return [out]
 
 
 def seconds(lengths: list[int], fps: float) -> str:
-    return f"{round((sum(lengths) - (len(lengths) - 1) * engines.overlap(fps)) / fps)} s"
+    """The joined length in the R2 style: "30 s", "1 min", "1 min 30 s"."""
+    s = round(joined(lengths, fps) / fps)
+    return f"{s} s" if s < 60 else f"{s // 60} min" + (f" {s % 60} s" if s % 60 else "")
+
+
+def joined(lengths: list[int], fps: float) -> int:
+    """Frames of the video joined from these clips: each after the first repeats the last second of the one before."""
+    return sum(lengths) - max(0, len(lengths) - 1) * engines.overlap(fps)
+
+
+def kept(lengths: list[int], done: int, fps: float) -> str:
+    """ "30 s kept (2 of 4 clips)": what a stopped or failed long video keeps (r4 #5)."""
+    return f"{seconds(lengths[:done], fps)} kept ({done} of {len(lengths)} {'clip' if len(lengths) == 1 else 'clips'})"
 
 
 def join(parts: list[Path], out: Path, fps: float, lap: int) -> None:

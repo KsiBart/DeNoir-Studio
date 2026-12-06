@@ -1257,6 +1257,16 @@ def test_extend_validation_and_routing():
     assert ok.status_code == 200
     done = wait(ok.json()["id"])
     assert done["state"] == "done" and done["params"]["extend"] == {"shape": "9:16"}
+    # R4 #84: the picture's own prompt rides along for the result's caption ("Extended to 9:16 · from “…”")
+    kept = wait(job({**base, "extend": {"shape": "9:16"}, "source_prompt": "a red barn"}).json()["id"])
+    assert kept["state"] == "done" and kept["params"]["source_prompt"] == "a red barn"
+
+
+def test_facefusion_row_says_content_check():  # R4 #36: the app's word everywhere, never "filter"
+    from atelier import models
+
+    ff = next(m for m in models.CATALOG if m.id == "facefusion")
+    assert "content check stays on" in ff.description and "filter" not in ff.description
 
 
 def test_extend_runs_the_edit_pipeline_with_a_mask_and_keeps_the_original(monkeypatch):
@@ -1810,6 +1820,18 @@ def test_a_long_video_is_planned_as_overlapping_clips():
                 assert abs(sum(clips) - (len(clips) - 1) * lap - (seconds * fps + 1)) <= 4  # the length asked, to 4 frames
 
 
+def test_the_kept_length_counts_each_repeated_second_once():
+    from atelier import long_video
+
+    for seconds, n in ((20, 2), (30, 3), (45, 4), (60, 5), (90, 7)):  # the clip counts the Video screen shows
+        assert len(long_video.plan(seconds * 24 + 1, 24, 15)) == n
+    clips = long_video.plan(60 * 24 + 1, 24, 15)  # [305, 305, 305, 313, 313]
+    assert long_video.joined(clips[:1], 24) == 305 and long_video.joined(clips[:2], 24) == 585  # 305 + 305 - 25
+    assert long_video.joined(clips, 24) == 1441 and long_video.joined([], 24) == 0
+    assert long_video.kept(clips, 2, 24) == "24 s kept (2 of 5 clips)" and long_video.seconds(clips, 24) == "1 min"
+    assert long_video.kept(long_video.plan(90 * 24 + 1, 24, 15), 5, 24) == "1 min 4 s kept (5 of 7 clips)"
+
+
 def test_clips_join_without_a_gap_or_a_click(tmp_path):
     import av
     import numpy as np
@@ -1876,7 +1898,7 @@ def test_a_long_video_is_one_job_of_joined_clips():
     frames, seconds = video_length(config.OUTPUTS / j["outputs"][0])
     assert frames == sum(c["frames"] for c in calls) - 2 * 25 and abs(seconds - 40) < 0.5
     assert not list((config.OUTPUTS / Path(j["outputs"][0]).parent).glob(".*.part*"))  # the clips are gone, the video stays
-    assert j["params"]["frames"] == 40 * 24 + 1 and "long_note" not in j["params"]
+    assert j["params"]["frames"] == 40 * 24 + 1 and "long_note" not in j["params"] and "kept_clips" not in j["params"]
 
 
 def test_a_long_video_from_a_photo_anchors_every_clip_on_it():
@@ -1903,8 +1925,10 @@ def test_a_failed_clip_keeps_the_ones_before_it():
     try:
         j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 45 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
         assert j["state"] == "done" and len(j["outputs"]) == 1
-        assert j["params"]["long_note"].startswith("Clip 3 of 4 failed (The decoder broke.)") and "first 23 s" in j["params"]["long_note"]
-        assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 289 + 264
+        assert j["params"]["long_note"] == "Clip 3 of 4 didn't finish (The decoder broke.) · 23 s kept (2 of 4 clips)"
+        kept = video_length(config.OUTPUTS / j["outputs"][0])[0]
+        assert kept == 289 + 264 and j["params"]["kept_clips"] == 2  # the second clip's first second repeats the first's end
+        assert j["params"]["duration"] == kept / 24  # the kept length (the real joined frames), not the 45 s asked
         calls.clear()
         FakeEngine.run = long_clip_engine(calls, fail_at=1)
         j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 30 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
@@ -1925,7 +1949,8 @@ def test_stop_keeps_the_finished_clips():
         j = wait(job["id"])
     finally:
         FakeEngine.run = orig_run
-    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped during clip 2 of 3: kept the first 11 s"
+    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped · 11 s kept (1 of 3 clips)"
+    assert j["params"]["kept_clips"] == 1 and j["params"]["segments"] == 3 and j["params"]["duration"] == 257 / 24
     assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 257
 
 
