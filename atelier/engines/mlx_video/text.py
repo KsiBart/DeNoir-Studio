@@ -20,12 +20,12 @@ from pathlib import Path
 import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
-from ltx_core_mlx.model.transformer.rope import apply_rope_split
-from ltx_core_mlx.text_encoders.gemma.embeddings_connector import ConnectorAttention
-from ltx_core_mlx.text_encoders.gemma.encoders.gemma4_encoder import TOKENIZER_MAX_LENGTH
-from ltx_core_mlx.text_encoders.gemma.feature_extractor import TextEncoderConnector
-from ltx_core_mlx.text_encoders.gemma.gemma4 import Gemma4TextModel, build_attention_mask
-from ltx_core_mlx.text_encoders.gemma.gemma4_config import Gemma4TextConfig
+from .vendor.ltx_core_mlx.model.transformer.rope import apply_rope_split
+from .vendor.ltx_core_mlx.text_encoders.gemma.embeddings_connector import ConnectorAttention
+from .vendor.ltx_core_mlx.text_encoders.gemma.encoders.gemma4_encoder import TOKENIZER_MAX_LENGTH
+from .vendor.ltx_core_mlx.text_encoders.gemma.feature_extractor import TextEncoderConnector
+from .vendor.ltx_core_mlx.text_encoders.gemma.gemma4 import Gemma4TextModel, build_attention_mask
+from .vendor.ltx_core_mlx.text_encoders.gemma.gemma4_config import Gemma4TextConfig
 from mlx.utils import tree_flatten, tree_unflatten
 
 from .. import stream
@@ -139,19 +139,25 @@ class Gemma:
         return out, mask
 
 
-def export(snapshot: Path, quant: str, out: Path, log=print) -> Path:
-    """One pre-quantized safetensors file per layer (a temporary conversion of the installed weights; peak one bf16
-    layer). Embeddings and the final norm stay in the installed files."""
+def export(snapshot: Path, quant: str, out: Path, log=print, progress=None) -> Path:
+    """One pre-quantized safetensors file per layer (a conversion of the installed weights; peak one bf16 layer).
+    Embeddings and the final norm stay in the installed files. progress(done, total) after each file; it may raise
+    to stop. The app goes through prequant.ensure(..., part=prequant.TEXT) (manifest, disk check, clean-up)."""
     out.mkdir(parents=True, exist_ok=True)
     g = Gemma(snapshot, quant)
+    n = g.cfg.num_hidden_layers
     try:
-        for i in range(g.cfg.num_hidden_layers):
+        if progress:
+            progress(0, n)
+        for i in range(n):
             layer = g._layer(i)
             mx.save_safetensors(str(out / f"layer{i:02d}.safetensors"), dict(tree_flatten(layer.parameters())))
             g.model.layers[i] = None
             mx.clear_cache()
             if i % 8 == 0:
                 log(f"export text encoder {quant}: layer {i}")
+            if progress:
+                progress(i + 1, n)
     finally:
         g.files.close()
     return out

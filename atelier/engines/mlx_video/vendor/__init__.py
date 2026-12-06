@@ -7,8 +7,8 @@ ltx_core_mlx/  ltx-core-mlx 0.18.0 from github.com/dgrauet/ltx-2-mlx, packages/l
 mlx_arsenal/   diffusion/timestep.py of mlx-arsenal 0.19.0 (PyPI, github.com/dgrauet/mlx-arsenal). Apache-2.0
                (mlx_arsenal/LICENSE). Unmodified.
 
-The one change to the copied files: absolute imports `ltx_core_mlx.` / `mlx_arsenal.diffusion` point here.
-To update: copy the same modules from a newer commit, redo that rewrite, run tests/test_mlx_video.py.
-Not covered: `GemmaLanguageModel.load` / `.generate` (base_encoder.py) import mlx-lm lazily; it is not a
-dependency of the app.
+The changes to the copied files: absolute imports `ltx_core_mlx.` / `mlx_arsenal.diffusion` point here, and
+`GemmaLanguageModel.load` / `.generate` (base_encoder.py), which imported mlx-lm (not a dependency of the app), raise
+a RuntimeError saying so instead; the text path is engines/mlx_video/text.py and never calls them.
+To update: copy the same modules from a newer commit, redo both changes, run tests/test_mlx_video*.py.
 """

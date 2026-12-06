@@ -1,13 +1,13 @@
 """The MLX text encoder and connectors (engines/mlx_video/text.py) against transformers' Gemma-4 text tower and
 diffusers' LTX2TextConnectors on tiny random weights, both on the CPU: key maps, left padding cropped to the prompt
 (positions kept), sliding / full attention, k=v layers, per-token RMS norm, projections, registers, 8-bit. Skipped
-unless the mlx-video dependency group is installed."""
+without mlx."""
 
 import json
 
 import pytest
 
-pytest.importorskip("ltx_core_mlx")
+pytest.importorskip("mlx.core")
 
 T, D = 16, 64  # padded length, hidden size
 TYPES = ["sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "full_attention"]
@@ -115,12 +115,26 @@ def test_export_streams_the_same_layers(tiny, tmp_path):
     import mlx.core as mx
     import numpy as np
 
+    from atelier.engines.mlx_video import prequant as P
     from atelier.engines.mlx_video import text
 
     mx.set_default_device(mx.cpu)
     snap, _, _, ids, mask = tiny
-    folder = text.export(snap, "q4", tmp_path / "q4", log=lambda *_: None)
-    assert len(list(folder.glob("layer*.safetensors"))) == len(TYPES)
+    seen = []
+    folder = P.ensure(snap, "q4", root=tmp_path / "mlx", part=P.TEXT, log=lambda *_: None,
+                      progress=lambda f, stage: seen.append(f))  # as the app writes them: manifest, rename, clean-up
+    assert folder.name == "ltx-2.5-text-encoder-q4" and seen[0] == 0 and seen[-1] == 1
+    assert sorted(p.name for p in folder.glob("*.safetensors")) == [f"layer{i:02d}.safetensors" for i in range(len(TYPES))]
+    m = json.loads((folder / "manifest.json").read_text())
+    assert m["blocks"] == len(TYPES) and m["bits"] == {"blocks": [4] * len(TYPES)} and m["source"] == P.source_hash(snap, P.TEXT)
+    stamp = (folder / "manifest.json").stat().st_mtime_ns
+    assert P.ensure(snap, "q4", root=tmp_path / "mlx", part=P.TEXT, export=None) == folder  # current: reused
+    assert (folder / "manifest.json").stat().st_mtime_ns == stamp
+    (folder / "layer03.safetensors").unlink()  # incomplete: rewritten
+    P.ensure(snap, "q4", root=tmp_path / "mlx", part=P.TEXT, log=lambda *_: None)
+    assert (folder / "layer03.safetensors").is_file() and not list((tmp_path / "mlx").glob(".*partial"))
+    with pytest.raises(ValueError):
+        P.ensure(snap, "mixed", root=tmp_path / "mlx", part=P.TEXT)  # the text encoder has no mixed variant
     a, _ = text.Gemma(snap, "q4").run(ids.numpy(), mask.numpy())
     b, _ = text.Gemma(snap, "q4", folder).run(ids.numpy(), mask.numpy())
     assert all(np.array_equal(np.array(x.astype(mx.float32)), np.array(y.astype(mx.float32))) for x, y in zip(a, b))

@@ -187,15 +187,16 @@ app itself, once, next to the models.
   feature extractor and connectors, with the Gemma system-prompt files. MIT, `ltx_core_mlx/LICENSE`.
 - `mlx_arsenal/diffusion/timestep.py`: the one file of mlx-arsenal 0.19.0 used (timestep embedding). Apache-2.0,
   `mlx_arsenal/LICENSE`, unmodified.
-- The only change to the copied files: the absolute imports `ltx_core_mlx.` / `mlx_arsenal.diffusion` point into
-  `vendor/`. NOTICE.md names both. The dependency group `mlx-video` and its git source are gone from
-  `pyproject.toml`; `uv.lock` drops ltx-core-mlx, mlx-arsenal and mlx-lm. Nothing new from PyPI is needed: `mlx`
-  0.32.5 already comes with mflux. mlx-lm is only imported lazily by `GemmaLanguageModel.load/.generate`
-  (`base_encoder.py`, mlx-lm's own Gemma loader and prompt enhancement); pin `mlx-lm==0.32.2` only if the text
-  step uses those two.
-- For the decode / text steps: import from `atelier.engines.mlx_video.vendor.ltx_core_mlx...` instead of
-  `ltx_core_mlx...`. A module outside the vendored set: copy it from the same commit and rewrite its imports the
-  same way.
+- The changes to the copied files: the absolute imports `ltx_core_mlx.` / `mlx_arsenal.diffusion` point into
+  `vendor/`, and `GemmaLanguageModel.load/.generate` (`base_encoder.py`, mlx-lm's own Gemma loader and prompt
+  enhancement) raise a RuntimeError instead of importing mlx-lm, which is not installed; the text step
+  (`text.py`) never calls them. NOTICE.md names both. The git source is gone from `pyproject.toml`; `uv.lock`
+  drops ltx-core-mlx, mlx-arsenal and mlx-lm. Nothing new from PyPI is needed: `mlx` 0.32.5 already comes with
+  mflux.
+- `decode.py`, `text.py` and the scripts import from `atelier.engines.mlx_video.vendor.ltx_core_mlx...`; the import
+  test fails on any `ltx_core_mlx` / `mlx_arsenal` / `mlx_lm` import in `vendor/`, `engines/mlx_video/*.py` or
+  `scripts/mlx_video_*.py`. A module outside the vendored set: copy it from the same commit and rewrite its imports
+  the same way.
 
 **Block files on first use** (`prequant.ensure(snapshot, quant="q8"|"q4"|"mixed", progress=…)` → folder for
 `blocks.Streamer`): `<models folder>/mlx-video/ltx-2.5-transformer-<quant>/` with `top.safetensors`,
@@ -384,7 +385,10 @@ padding. Gemma-4's tokenizer adds no BOS: an empty prompt is all padding (regist
   back as zeros (the connectors zero them anyway). The connectors load part by part, quantized as each arrives.
 - **8-/4-bit:** `quant` = `bf16` · `q8` · `q4` (group 64, every Linear: encoder layers and connectors). The encoder
   quantizes each bf16 layer as it arrives (no extra disk), or reads pre-quantized per-layer files written once by
-  `export()` (10.8 GB q8 / 5.7 GB q4; bit-identical results, half / a quarter of the reads).
+  `export()` (10.8 GB q8 / 5.7 GB q4; bit-identical results, half / a quarter of the reads). The app writes them
+  through `prequant.ensure(snapshot, "q8", part=prequant.TEXT)` into `<models>/mlx-video/ltx-2.5-text-encoder-<quant>/`
+  (`layer00..47.safetensors` + manifest): the same manifest, rebuild on a model update, disk check (bf16 size × 0.50 /
+  0.27 + 2 GB), `.partial` folder and clean-up as the transformer's block files (tested on the tiny model).
 
 ### Verification against torch
 

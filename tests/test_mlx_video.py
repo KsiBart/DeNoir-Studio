@@ -83,9 +83,16 @@ def test_vendored_code_imports_without_the_git_packages():
 
     assert not [m for m in sys.modules if m.split(".")[0] in ("ltx_core_mlx", "mlx_arsenal", "mlx_lm")]
     root = Path(vendor.__file__).parent
-    for f in root.rglob("*.py"):
+    old = ("from ltx_core_mlx", "import ltx_core_mlx", "from mlx_arsenal", "import mlx_arsenal", "from mlx_lm", "import mlx_lm")
+    ours = [*root.parent.glob("*.py"), *root.parents[3].glob("scripts/mlx_video_*.py")]  # the port and its scripts
+    assert len(ours) >= 8
+    for f in [*root.rglob("*.py"), *ours]:
         for line in f.read_text().splitlines():
-            assert not line.lstrip().startswith(("from ltx_core_mlx", "import ltx_core_mlx", "from mlx_arsenal")), (f, line)
+            assert not line.lstrip().startswith(old), (f, line)
+    from atelier.engines.mlx_video.vendor.ltx_core_mlx.text_encoders.gemma import GemmaLanguageModel
+
+    with pytest.raises(RuntimeError, match="mlx-lm"):  # needs mlx-lm, not installed: says so instead
+        GemmaLanguageModel("unused").load()
     assert "MIT License" in (root / "ltx_core_mlx" / "LICENSE").read_text()
     assert "Apache License" in (root / "mlx_arsenal" / "LICENSE").read_text()
     assert (root / "ltx_core_mlx/text_encoders/gemma/encoders/prompts/gemma_i2v_system_prompt.txt").is_file()

@@ -38,7 +38,8 @@ class GemmaLanguageModel(nn.Module):
         Args:
             model_path: Path or HuggingFace repo ID.
         """
-        from mlx_lm import load as mlx_lm_load
+        raise RuntimeError("GemmaLanguageModel needs mlx-lm, which DeNoir does not install; "
+                           "LTX-2.5's text encoder runs through engines/mlx_video/text.py")  # vendored: was mlx_lm.load
 
         path = model_path or self._model_path
         if path is None:
@@ -278,8 +279,8 @@ class GemmaLanguageModel(nn.Module):
         if self._model is None or self._tokenizer is None:
             raise RuntimeError("Model not loaded. Call load() first.")
 
-        from mlx_lm import generate as mlx_generate
-        from mlx_lm.sample_utils import make_sampler
+        raise RuntimeError("GemmaLanguageModel needs mlx-lm, which DeNoir does not install; "
+                           "LTX-2.5's text encoder runs through engines/mlx_video/text.py")  # vendored: was mlx_lm.generate
 
         # Format as chat template
         chat_text = self._tokenizer.apply_chat_template(

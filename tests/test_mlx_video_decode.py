@@ -1,6 +1,6 @@
 """The MLX decoders (engines/mlx_video/decode.py) against diffusers on tiny random models, both on the CPU in float32:
 config-driven construction, key maps, conv layouts, diffusers' framewise + spatial tiling, the vocoder's BWE path and
-the latent upsampler. Skipped unless the mlx-video dependency group is installed."""
+the latent upsampler. Skipped without mlx."""
 
 import json
 
