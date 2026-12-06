@@ -26,7 +26,6 @@ const PICTURES = [["qwen-image-2.1", "Image"], ["birefnet", "Remove background"]
 
 const thumb = (id, cls = "mdl-thumb") => h("img", { class: cls, src: `assets/models/${id}.jpg`, alt: "", loading: "lazy" });
 const openUrl = (url) => h("a", { href: url, target: "_blank", rel: "noopener" }).click();
-const ago = (t) => { const s = Date.now() / 1000 - t; return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 const minutes = (bytes, bps) => { const m = bytes / bps / 60; return m < 1.5 ? "about a minute" : m < 90 ? `about ${Math.round(m)} min` : `about ${Math.round(m / 60)} h`; };
 
 // Jobs that need a model: its own, or the image model an avatar step draws with
@@ -48,7 +47,7 @@ function inMemory(m) {
   const e = (state.system?.engines || []).find((x) => x.name === m.engine);
   return e && heldModel(e.name)?.model === m.id ? e : null;
 }
-const memGb = (b) => `${b >= 10 * 2 ** 30 ? Math.round(b / 2 ** 30) : (b / 2 ** 30).toFixed(1)} GB`; // binary, as Monitor counts memory
+const memGb = (b) => fmt.bytes(b, { memory: true }); // binary, as Monitor counts memory
 
 // Download speed: measured from the progress polls (remembered for the next estimate), else a typical 40 MB/s
 const speeds = new Map(); // model id -> {t, done, bps}
@@ -150,7 +149,7 @@ export function modelsView() {
     if (!u?.checked) return (checkNote.textContent = "");
     const n = Object.keys(u.models || {}).length, news = u.new?.length || 0;
     const found = n ? `${n} ${n === 1 ? "update" : "updates"} ready` : news ? `${news} new from publishers` : u.errors?.length ? "couldn't reach every publisher" : "all up to date";
-    checkNote.textContent = `Checked ${ago(u.checked)} · ${found}`;
+    checkNote.textContent = `Checked ${fmt.date(u.checked)} · ${found}`;
   }
 
   const installed = () => state.models.filter((m) => m.status.state === "installed");

@@ -40,8 +40,6 @@ const I = {
 const KINDS = { "": "All", image: "Images", video: "Videos", faceswap: "Face swaps" };
 const SCREENS = { image: "Image", video: "Video", faceswap: "Face Swap", avatars: "Avatars" };
 
-// "0:05", "1:20"
-const clock = (seconds) => { const t = Math.round(seconds); return `${(t / 60) | 0}:${String(t % 60).padStart(2, "0")}`; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // "Today", "Yesterday", "Tuesday, 2 December" (with the year when it is not this year)
@@ -239,7 +237,7 @@ export function galleryView() {
       fresh && h("span", { class: "g-newdot", "aria-hidden": "true" }, "New"),
       (n > 1 || p.favourite) && h("span", { class: "g-tl" }, n > 1 && pillEl("", I.stack, n), p.favourite && h("span", { class: "g-heart", title: "Favourite", html: I.heart })),
       h("span", { class: "g-bl" }, badgeOf(j)),
-      video && h("span", { class: "g-br" }, pillEl("", I.play, length ? clock(length) : "Video")),
+      video && h("span", { class: "g-br" }, pillEl("", I.play, length ? fmt.duration(length) : "Video")),
       h("span", { class: "g-cap", "aria-hidden": "true" }, h("b", {}, p.prompt || kindLabel(j.kind)), h("small", {}, [modelName(j.model), n > 1 && noun(j)].filter(Boolean).join(" · "))));
     contextMenu(el, more);
     more.addEventListener("focus", () => el.focus({ preventScroll: true })); // a closed menu hands focus back to its tile
@@ -528,6 +526,6 @@ export function readyToast(job) {
   const out = job.outputs[0] || "", video = isVideo(out), p = job.params, length = p.duration ?? p.seconds;
   toast(h("span", { class: "toast-ready" },
     out && h("img", { src: video ? `/api/jobs/${job.id}/poster` : mediaUrl(out), alt: "" }),
-    h("span", {}, h("b", {}, `${kindLabel(job.kind)} ready`), h("small", {}, [plainPrompt(p), video && length && clock(length)].filter(Boolean).join(" · ")))),
+    h("span", {}, h("b", {}, `${kindLabel(job.kind)} ready`), h("small", {}, [plainPrompt(p), video && length && fmt.duration(length)].filter(Boolean).join(" · ")))),
   false, { label: video ? "Play" : "Open", run: () => (video ? lightbox(job, { index: 0, onReuse: (x) => openInStudio(x, 0) }) : openInStudio(job, 0)) });
 }

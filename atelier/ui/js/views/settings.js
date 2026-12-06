@@ -278,17 +278,6 @@ function helperBody(rerender) {
   ];
 }
 
-// "today at 11:14", "yesterday at 09:02", "3 Dec at 18:40"
-function whenText(sec) {
-  const d = new Date(sec * 1000), now = new Date();
-  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); // 11:14, as the design has it
-  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((day(now) - day(d)) / 864e5);
-  if (days === 0) return `today at ${time}`;
-  if (days === 1) return `yesterday at ${time}`;
-  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() && { year: "numeric" }) })} at ${time}`;
-}
-
 // Release notes as a short list: their bullet lines (markdown), at most five
 const noteLines = (notes) => notes.split("\n").map((l) => l.trim()).filter((l) => /^[-*•] /.test(l)).map((l) => l.slice(2).replace(/\*\*|`/g, "")).slice(0, 5);
 
@@ -327,7 +316,7 @@ function aboutBody() {
   return [
     h("div", { class: "set-group" }, top),
     ...group("Automatic checks",
-      row("App updates", `On launch and every 6 hours. Nothing downloads until you choose Update.${a?.checked ? ` Last checked ${whenText(a.checked)}.` : ""}`,
+      row("App updates", `On launch and every 6 hours. Nothing downloads until you choose Update.${a?.checked ? ` Last checked: ${fmt.date(a.checked)}.` : ""}`,
         check, toggle("check_updates", "Check for app updates")),
       row("Model news", "New weights for your models and new releases from their publishers, twice a day.", toggle("check_model_updates", "Check for model news"))),
     ...group("Help",

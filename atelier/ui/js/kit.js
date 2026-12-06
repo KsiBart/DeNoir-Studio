@@ -41,8 +41,8 @@
 // Round 2 (the "R2" rules on the UX rules board, 2026-12-05):
 //   fmt.duration(seconds) -> "<1 s" | "18 s" | "1 min 42 s" | "1 h 5 min"     the only duration style; jobTime(job) is a job's
 //   fmt.date(t) -> "Today, 15:18" | "Yesterday, 09:02" | "3 Dec, 15:18" | "3 Dec 2025, 15:18"   t: epoch seconds or a Date
-//   fmt.bytes(n, {memory}) -> "13.3 GB" | "812 MB" | "4 KB"   locale-aware digits; decimal (disk, as Finder) unless memory:
-//       true (binary, as Activity Monitor). gbs(n) is the same number without the unit.
+//   fmt.bytes(n, {memory}) -> "2.4 GB" | "13 GB" | "812 MB" | "4 KB"   one decimal under 10, none above (R4 #39); locale-aware
+//       digits; decimal (disk, as Finder) unless memory: true (binary, as Activity Monitor). gbs(n) is the same number without the unit.
 //   likeness(score) -> {word, tone, title}   "Strong match" ok (>= 0.75) | "Partly alike" warn (0.5-0.75) | "Not alike" err;
 //       score null -> "No face". The number only in `title` (tooltip), Info and the API. pill(word, {tone, title}) shows it.
 //   didntFinish(job) -> {word, title, reason, short, action, line}   a failed job on a tile, a drawer row, Monitor, a toast:
@@ -224,7 +224,7 @@ export function confirmSheet({ title, text = "", ok = "Delete", danger = true, e
 const KINDS = { image: "Image", video: "Video", faceswap: "Face swap", upscale: "Upscale", remove_background: "Remove background", avatar: "Avatar" };
 export const kindLabel = (kind) => KINDS[kind] || kind || "Job";
 // Disk space in decimal GB, as Finder and the model catalog count it: "13.3", "0.44", "812" (memory stays binary, as Activity Monitor)
-export const gbs = (bytes) => { const g = bytes / 1e9; return num(g, g >= 100 ? 0 : g < 1 ? 2 : 1); };
+export const gbs = (bytes) => { const g = bytes / 1e9; return num(g, g >= 10 ? 0 : g < 1 ? 2 : 1); }; // as fmt.bytes: "2.4", "13", "0.44"
 export const modelName = (id) => state.models.find((m) => m.id === id)?.name || id || "";
 
 // ---- result toolbar -------------------------------------------------------------------------------------------
@@ -503,9 +503,10 @@ export const fmt = {
     let i = 0, v = Math.max(0, Number(n) || 0);
     while (v >= k && i < units.length - 1) { v /= k; i++; }
     if (i === 0) return v ? "1 KB" : "0 KB"; // a file of a few bytes still reads in KB
-    return `${num(v, v >= 100 || i === 1 ? 0 : v < 1 ? 2 : 1)} ${units[i]}`;
+    return `${num(v, v >= 10 || i === 1 ? 0 : 1)} ${units[i]}`;
   },
 };
+console.assert(["2.4 GB", "13 GB", "812 MB", "4 KB"].join() === [2.4e9, 13.3e9, 812e6, 4e3].map((n) => fmt.bytes(n)).join() || new Intl.NumberFormat().format(2.4) !== "2.4", "fmt.bytes");
 // How long a job ran (or has run so far): "18 s", "1 min 42 s"; "" before it starts
 export const jobTime = (job) => (job?.started ? fmt.duration((job.finished || Date.now() / 1000) - job.started) : "");
 
