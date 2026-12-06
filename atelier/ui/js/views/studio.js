@@ -111,7 +111,7 @@ const KEYS = { ArrowUp: "↑", ArrowDown: "↓", Backspace: "⌫", Enter: "↩" 
 const combo = (e) => `${e.shiftKey ? "⇧" : ""}${e.altKey ? "⌥" : ""}${e.metaKey ? "⌘" : ""}${KEYS[e.code] || e.code.replace(/^Key|^Digit/, "")}`;
 
 const dismissed = new Set(); // failed jobs whose error card was closed, for this window
-export const RETRY_DROP = ["identity", "face_lock_note", "face_lock_notes", "extend_note", "duration", "favourite"]; // written by the run, not settings
+export const RETRY_DROP = ["identity", "face_lock_note", "face_lock_notes", "extend_note", "duration", "favourite", "long_note", "kept_clips", "segments"]; // written by the run, not settings
 
 export function openInStudio(job, index = 0) {
   toOpen = { job, index };
@@ -374,6 +374,7 @@ const WEAK = 0.6; // the avatar card's own threshold (avatars.WEAK)
 // The strip's label for a result: Edited, or the avatar in it with its likeness (face match 0-1, >0.5 = same person)
 export function badge(j) {
   const p = j.params, team = teamOf(p);
+  if (/^Stopped\b/.test(p.long_note || "")) return h("span", { class: "badge", title: p.long_note }, "Stopped"); // a long video stopped early (R2 pill set)
   if (!team.length) return p.edit_image ? h("span", { class: "badge" }, "Edited") : p.extend ? h("span", { class: "badge", title: p.prompt || "" }, "Extended")
     : j.kind === "upscale" ? h("span", { class: "badge" }, `Upscaled ×${p.scale_used || p.scale || 2}`) : j.kind === "remove_background" ? h("span", { class: "badge" }, "No background") : null;
   // each avatar with its lowest likeness over the run's outputs, in words: "Mira · Strong match"; the numbers in the tooltip

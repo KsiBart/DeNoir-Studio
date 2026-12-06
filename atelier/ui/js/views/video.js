@@ -1,5 +1,5 @@
 import { chooseLine, dropZone, h, toast } from "../ui.js";
-import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withChips, withPeople } from "./studio.js";
+import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, RETRY_DROP, studio, teamNames, withChips, withPeople } from "./studio.js";
 import { api, jobsOf, setting, state, subscribe, teamOf } from "../store.js";
 import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, queueLine, rovingFocus, statusText, stopButton, waitingIndex } from "../kit.js";
 import { openQueue } from "./queue.js";
@@ -409,8 +409,23 @@ export function videoView() {
       box?.select();
     } catch (e) { toast(e.message, true); }
   };
+  // a long video that stopped early (r4 #25): the missing clips, from its last frame, as one new job
+  const rest = (job) => {
+    const p = job.params, left = p.kept_clips != null && p.segments - p.kept_clips;
+    if (!(left > 0)) return null;
+    const seconds = Math.round((p.frames - 1) / p.fps) - Math.round(p.duration ?? 0);
+    return { label: `Make the rest · ${left} ${left === 1 ? "clip" : "clips"}`, icon: NEXT, title: `Make the missing ${seconds} s from this video's last frame, with the same prompt and seed`,
+      run: async () => {
+        try {
+          const { name } = await api.frameOf(job.id, 0, "last");
+          const params = Object.fromEntries(Object.entries(p).filter(([k]) => !RETRY_DROP.includes(k) && k !== "shape"));
+          await api.submit("video", job.model, { ...params, image: name, frames: seconds * p.fps + 1 });
+          toast(`Making the rest · ${left} ${left === 1 ? "clip" : "clips"}`);
+        } catch (e) { toast(e.message, true); }
+      } };
+  };
   const clipActions = (job, index, a) => ({
-    buttons: [{ label: "Continue clip", icon: NEXT, title: "Start the next clip from this one's last frame; its prompt comes back for you to change", run: () => continueFrom(job, index, "last") }, a.reuse,
+    buttons: [rest(job) || { label: "Continue clip", icon: NEXT, title: "Start the next clip from this one's last frame; its prompt comes back for you to change", run: () => continueFrom(job, index, "last") }, a.reuse,
       a.swap && button("secondary", a.swap.label, { icon: a.swap.icon, title: a.swap.title, onClick: a.swap.run, cls: "bt-squeeze" })], // icon only on a narrow canvas
     more: () => [
       { label: "Use this frame as start image", icon: FRAME, kbd: clock(playhead()), title: "The frame at the playhead becomes the start image", run: () => continueFrom(job, index, playhead()) },
@@ -444,7 +459,9 @@ export function videoView() {
       meta: (j) => `▶ ${secondsOf(j.params)} s · ${shapeOf(j.params)}`,
       caption: (j) => [plainPrompt(j.params) || "Video", `${secondsOf(j.params)} s`, shapeOf(j.params), j.params.fast ? "Fast" : "Best", modelName(j.model), since(j)],
       player: true,
-      note: (j) => j.params.long_note ? h("p", { class: "lock-note", role: "note" }, icon("alert"), h("span", {}, j.params.long_note)) : null,
+      // its own line under the caption: "Stopped · 15 s kept (1 of 2 clips) · during clip 2 of 2"
+      note: (j) => j.params.long_note ? h("p", { class: "lock-note", role: "note" }, icon("alert"),
+        h("span", {}, j.params.long_note, /^Stopped\b/.test(j.params.long_note) && j.params.kept_clips != null ? ` · during clip ${j.params.kept_clips + 1} of ${j.params.segments}` : "")) : null,
       stripEmpty: "Your videos will line up here.",
     },
   });

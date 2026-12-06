@@ -1858,7 +1858,7 @@ def test_a_long_video_is_one_job_of_joined_clips():
     frames, seconds = video_length(config.OUTPUTS / j["outputs"][0])
     assert frames == sum(c["frames"] for c in calls) - 2 and abs(seconds - 40) < 0.5
     assert not list((config.OUTPUTS / Path(j["outputs"][0]).parent).glob(".*.part*"))  # the clips are gone, the video stays
-    assert j["params"]["frames"] == 40 * 24 + 1 and "long_note" not in j["params"]
+    assert j["params"]["frames"] == 40 * 24 + 1 and "long_note" not in j["params"] and "kept_clips" not in j["params"]
 
 
 def test_a_failed_clip_keeps_the_ones_before_it():
@@ -1867,7 +1867,8 @@ def test_a_failed_clip_keeps_the_ones_before_it():
     try:
         j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 45 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
         assert j["state"] == "done" and len(j["outputs"]) == 1
-        assert j["params"]["long_note"].startswith("Clip 3 of 3 failed (The decoder broke.)") and "first 30 s" in j["params"]["long_note"]
+        assert j["params"]["long_note"] == "Clip 3 of 3 didn't finish (The decoder broke.) · 30 s kept (2 of 3 clips)"
+        assert j["params"]["kept_clips"] == 2 and round(j["params"]["duration"]) == 30  # the kept length, not the 45 s asked
         assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 361 + 360
         calls.clear()
         FakeEngine.run = long_clip_engine(calls, fail_at=1)
@@ -1889,7 +1890,8 @@ def test_stop_keeps_the_finished_clips():
         j = wait(job["id"])
     finally:
         FakeEngine.run = orig_run
-    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped during clip 2 of 2: kept the first 15 s"
+    assert j["state"] == "done" and j["params"]["long_note"] == "Stopped · 15 s kept (1 of 2 clips)"
+    assert j["params"]["kept_clips"] == 1 and j["params"]["segments"] == 2 and round(j["params"]["duration"]) == 15
     assert video_length(config.OUTPUTS / j["outputs"][0])[0] == 361
 
 

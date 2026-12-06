@@ -1409,6 +1409,8 @@ nav a .nav-count:empty { display: none; }
 /* the result toolbar as one row: caption (prompt / 5 s · 16:9 · Best · model · age), buttons, ⋯, Download */
 .studio-video .result-bar { flex-direction: row; align-items: center; gap: 12px; }
 .studio-video .result-caption { flex: 1; min-width: 0; white-space: normal; }
+.studio-video .result-bar:has(> .lock-note) { flex-wrap: wrap; row-gap: 4px; }
+.studio-video .result-bar > .lock-note { order: 1; flex: 1 0 100%; } /* a long video stopped early: its own line under the caption, which stays */
 .studio-video .result-caption b, .studio-video .result-caption .cap-meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .studio-video .result-caption .cap-meta::before { content: none; }
 .studio-video .result-acts { flex: none; flex-wrap: nowrap; }
