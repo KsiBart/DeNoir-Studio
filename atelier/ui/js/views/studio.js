@@ -533,8 +533,8 @@ export function avatarPicker(form, rebuild, unit = "picture") { // unit: what on
     switchRow({ label: "Vary hairstyle", effect: `Each ${unit}: a different hairstyle, same hair colour`, checked: !!form.vary_hair, key: "vary_hair",
       onChange: (on) => (form.vary_hair = on) }));
   return h("div", { class: "avatar-pick" },
-    h("div", { class: "av-lbl" }, h("span", {}, form.edit_image ? "Avatars to put in" : "People"), // a photo to put them into (r4 #72)
-      h("small", {}, n ? `${n} of ${MAX_TEAM} · click again to remove` : form.edit_image ? "optional" : ready.length ? `up to ${MAX_TEAM}, 2 work best` : `the same person in every ${unit}`)),
+    h("div", { class: "av-lbl" }, h("span", {}, form.edit_image ? "Avatars to put in (optional)" : "People"), // a photo to put them into (r4 #72)
+      (n || !form.edit_image) && h("small", {}, n ? `${n} of ${MAX_TEAM} · click again to remove` : ready.length ? `up to ${MAX_TEAM}, 2 work best` : `the same person in every ${unit}`)),
     // one row that scrolls sideways, "+ New" pinned at its end (R4 #80)
     h("div", { class: "av-picks", role: "group", "aria-label": "People" }, ready.map(face), waiting.map(notYet), add),
     tip, mix, lock);

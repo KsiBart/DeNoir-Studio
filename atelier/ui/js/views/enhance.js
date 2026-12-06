@@ -214,8 +214,11 @@ export function enhancer(kind, { get, set, model, hidden = () => false, off = ()
     card.hidden = false;
     said.textContent = s.state === "loading" ? "" : title;
     const chip = chipFocus && card.querySelector(`[data-chip="${CSS.escape(chipFocus)}"]`);
-    if (chip) { chip.closest(".enh-chip-row").querySelectorAll("button").forEach((b) => (b.tabIndex = b === chip ? 0 : -1)); chip.focus(); } // the keyboard stays on the chip
-    else if (focusIn) card.querySelector(".enh-foot .bt")?.focus();
+    if (chip) { chip.closest(".enh-chip-row").querySelectorAll("button").forEach((b) => (b.tabIndex = b === chip ? 0 : -1)); chip.focus({ preventScroll: true }); } // the keyboard stays on the chip
+    else if (focusIn) card.querySelector(".enh-foot .bt")?.focus({ preventScroll: true });
+    // in the prompt column (1280, 1440) the column scrolls: show the card from its header, never scrolled to its foot (r4)
+    const col = card.closest(".composer-body, .controls");
+    if (col && s.state !== "loading") card.scrollIntoView({ block: card.offsetHeight > col.clientHeight ? "start" : "nearest" });
     if (s.state !== "loading") chipFocus = null;
   }
 
