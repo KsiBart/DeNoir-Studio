@@ -1,5 +1,5 @@
 import { api, jobsOf, state, subscribe } from "../store.js";
-import { button, fmt, icon, kindLabel, makeRow, missingModel, modelName, openMenu, stopButton, timeLeft, waitingIndex } from "../kit.js";
+import { button, fmt, icon, kindLabel, makeRow, missingModel, modelName, openMenu, queueLine, stopButton, timeLeft, waitingIndex } from "../kit.js";
 import { duration, h, hasGallery, isVideo, lightbox, mediaUrl, pct, pickFromGallery, toast } from "../ui.js";
 import { openQueue } from "./queue.js";
 import { ago, generate, modelPicker, restore, studio } from "./studio.js";
@@ -198,9 +198,7 @@ function why() {
   if (noFace(form.source)) return ["The face photo has no face FaceFusion can find", true, true];
   if (!form.source) return ["Add a face", true];
   if (!form.target) return ["Add a photo or video to put the face in", true];
-  const busy = [...state.jobs.values()].filter((j) => j.state === "running" || j.state === "queued");
-  if (busy.length === 1 && busy[0].state === "running") return [`One ${busy[0].kind === "faceswap" ? "swap" : "job"} is running · this one joins the queue`, false];
-  if (busy.length) return [`${busy.length} ${busy.length === 1 ? "job" : "jobs"} ahead · this one joins the queue`, false];
+  if (queueLine()) return [queueLine(), false];
   const video = isVideo(form.target);
   return [`About ${estimate(video)} · ${video ? "video" : "photo"} · the result goes to Gallery`, false];
 }
@@ -233,7 +231,7 @@ function build() {
         onclick: () => { [form.source, form.target] = [form.target, form.source]; build(); } }),
       pickCard({ label: "Target", key: "target", accept: "image/*,video/*", empty: "A photo or video" })),
     examples(),
-    h("label", { class: "fs-toggle" }, enhance, h("span", {}, "Enhance face detail", h("small", {}, "Sharper skin and eyes, about 5 s more"))),
+    h("label", { class: "fs-toggle" }, enhance, h("span", {}, "Sharpen face detail", h("small", {}, "Sharper skin and eyes, about 5 s more"))),
     goRow,
   ].filter(Boolean));
   reason();

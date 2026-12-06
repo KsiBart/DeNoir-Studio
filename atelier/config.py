@@ -113,7 +113,7 @@ DEFAULT_SETTINGS = {
     # updates
     "check_updates": True,  # look for a new release on GitHub at launch and every 6 h (no download until asked)
     "check_model_updates": True,  # look for new weights of installed models and new releases from model publishers
-    # prompt helper (prompt_helper.py): an OpenAI-compatible chat server rewrites prompts; off = no Enhance button
+    # prompt helper (prompt_helper.py): an OpenAI-compatible chat server rewrites prompts; off = no Improve prompt button
     "prompt_helper": False,
     "prompt_helper_url": "http://127.0.0.1:47831/v1",  # this Mac (Strata); any other host is sent the prompt text
     "prompt_helper_model": "",  # "" = the first model the server has loaded

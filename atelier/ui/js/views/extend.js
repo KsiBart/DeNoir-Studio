@@ -7,7 +7,7 @@
 // joins the Image strip, marked Extended.
 
 import { api, jobsOf, state } from "../store.js";
-import { button, modelName, rovingFocus } from "../kit.js";
+import { button, modelName, queueLine, rovingFocus } from "../kit.js";
 import { h, mediaUrl, toast } from "../ui.js";
 
 const FRAMES = [["21:9", 21 / 9], ["16:9", 16 / 9], ["4:3", 4 / 3], ["1:1", 1], ["3:4", 3 / 4], ["9:16", 9 / 16], ["margin", null]];
@@ -86,9 +86,9 @@ export function extendButton(job, index = 0) {
         h("span", { html: size ? drawing(s, size[0], size[1], s === shape) : "" }), h("b", {}, name), note && h("small", {}, note)); // disabled: the reason as text, not a hover title
     }));
     go.disabled = !m || !f;
-    const busy = [...state.jobs.values()].filter((j) => j.state === "running" || j.state === "queued").length;
+    const busy = queueLine();
     note.replaceChildren(...(!m ? ["Install Qwen-Image 2.1 in Models to extend pictures"] : !f ? ["Pick a frame"]
-      : [`${f[0]}×${f[1]} · ${modelName(m)} · `, busy ? `joins the queue · ${busy} ahead` : h("b", {}, about()), " · joins the strip as “Extended”"]));
+      : [`${f[0]}×${f[1]} · ${modelName(m)} · `, busy || h("b", {}, about()), " · joins the strip as “Extended”"]));
     pop.replaceChildren(
       h("div", { class: "pop-head" }, h("b", {}, "Extend picture"), h("span", {}, "The scene continues into the dashed area · the original stays untouched"),
         button("quiet", "", { icon: "close", title: "Close (esc)", compact: true, onClick: () => close(true), cls: "pop-x" })),

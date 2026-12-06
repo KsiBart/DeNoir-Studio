@@ -348,7 +348,8 @@ function memoryCard() {
 }
 
 // ---- m4–m6: the jobs list --------------------------------------------------------------------------------------
-const FILTERS = [["all", "All", () => true], ["running", "Running", (j) => j.state === "running"], ["waiting", "Waiting", (j) => j.state === "queued"], ["failed", "Didn't finish", failed]];
+// a job waiting for memory is counted under Waiting, as its pill says
+const FILTERS = [["all", "All", () => true], ["running", "Running", (j) => j.state === "running" && !memWait(j)], ["waiting", "Waiting", (j) => j.state === "queued" || (j.state === "running" && memWait(j))], ["failed", "Didn't finish", failed]];
 const LIMIT = 50;
 const LOG = { label: "Show log", run: () => api.open("logs").catch((e) => toast(e.message, true)) };
 

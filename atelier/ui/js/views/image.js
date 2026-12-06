@@ -3,7 +3,7 @@
 // Redraw it (image to image, "How much changes"). Refine in Image lands in that well, visible.
 import { api, jobsOf, state, subscribe, teamOf } from "../store.js";
 import { chooseLine, dropZone, h, slider, toast } from "../ui.js";
-import { button, icon, makeRow, missingModel, rovingFocus } from "../kit.js";
+import { button, icon, makeRow, missingModel, queueLine, rovingFocus } from "../kit.js";
 import { aspectOf, avatarPicker, fit, generate, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withPeople, withStyle } from "./studio.js";
 import { enhancer } from "./enhance.js";
 
@@ -75,10 +75,10 @@ export function imageView() {
     const edit = !!form.edit_image, av = form.avatars?.length > 0;
     if (!form.prompt.trim() && !av) { go.disabled = true; why.textContent = edit ? "Say what to change in the photo" : "Write a prompt, or pick one under Try"; return; }
     go.disabled = false;
-    const n = form.count || 1, ahead = [...state.jobs.values()].filter((j) => j.state === "running" || j.state === "queued").length;
+    const n = form.count || 1, queued = queueLine();
     const shape = edit ? "the photo's shape" : form.ratio || `${form.width}×${form.height}`;
     why.replaceChildren(h("b", {}, `${n} ${n === 1 ? "image" : "images"}`), ` · ${shape} · `,
-      ...(ahead ? [`joins the queue · ${ahead} ahead`] : [edit ? "" : `${form.width}×${form.height} · `, h("b", {}, about(estimate())), lowMemory() ? " on this Mac · low-memory mode" : " on this Mac"]));
+      ...(queued ? [queued] : [edit ? "" : `${form.width}×${form.height} · `, h("b", {}, about(estimate())), lowMemory() && [" · ", h("span", { class: "nowrap" }, "Low-memory mode")]].filter(Boolean).flat()));
   };
   go.addEventListener("make-ready", showFoot);
 
@@ -117,7 +117,7 @@ export function imageView() {
           h("button", { type: "button", title: x.label, "aria-label": `Use the example ${x.label}`, onclick: async () => {
             try { setPhoto((await api.useSample(x.file)).name); } catch (e) { toast(e.message, true); }
           } }, h("img", { src: `assets/samples/${x.file}`, alt: "", loading: "lazy" })))));
-      side = [chooseLine("Drop a photo", () => zone.click(), ([n]) => setPhoto(n)),
+      side = [chooseLine("Drop", () => zone.click(), ([n]) => setPhoto(n)),
         h("small", {}, av ? `${teamNames(form.avatars)} go into it; the place and anyone in it stay` : "Edit it, or redraw it in your prompt's style"), examples];
     } else if (av) side = [h("small", {}, `Puts ${teamNames(form.avatars)} into this photo; the place and anyone in it stay.`)];
     else side = [seg("Photo", [["edit", "Edit it"], ["redraw", "Redraw it"]], redraw ? "redraw" : "edit", setMode),
@@ -169,7 +169,7 @@ export function imageView() {
       avatarPicker(form, build),
       h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, edit ? "What to change" : av ? "Scene" : "Prompt"), enh.button), withPeople(form, prompt),
         !edit && promptChips("image", form, SIZES, build, { tries: !av })),
-      h("div", { class: "field" }, h("label", {}, av ? "Into a photo" : "Start from a photo", !(form.edit_image || form.image) && h("span", { class: "opt" }, "optional")), photoWell(av)),
+      h("div", { class: "field" }, h("label", {}, "Start from a photo", !(form.edit_image || form.image) && h("span", { class: "opt" }, "optional")), photoWell(av)),
       h("div", { class: "field clip" },
         !edit && row("Shape", shapes.length > 6, seg("Shape", shapes.map((r) => [r, r, null, r === "Original" ? "The photo's own shape" : null]), form.ratio, (r) => {
           if (r === "Original") original(); else { form.ratio = r; [form.width, form.height] = SIZES[r]; }

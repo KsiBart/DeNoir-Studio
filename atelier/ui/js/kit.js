@@ -6,7 +6,7 @@
 //       make: only the composer's job-starting button (Generate, Generate video, Swap face), full width, kbd "⌘↩".
 //       primary: at most one per view, card or sheet. danger: red text, never filled.
 //   makeRow(btn, reason) -> <div>          the Make button with its one-line reason under it;
-//       row.setReason(text, disabled): "Install a video model first" (disabled) or "One job is running · this one joins the queue".
+//       row.setReason(text, disabled): "Install a video model first" (disabled) or "Joins the queue · Waiting #2" (queueLine).
 //   icon(name) -> <span>                    ICONS: more, download, trash, stop, queue, alert, close, plus, image, video, face,
 //       upscale, cutout, extend, edit, animate, refine, swap, copy, finder, reuse, info, open, chevron, sparkle
 //   moreMenu(items, opts) -> <button>      the ⋯ icon button ("More"). items: [{label, icon, run, kbd, title, disabled, danger, href}]
@@ -20,7 +20,8 @@
 //   resultToolbar(job, actions) -> <div>    caption (prompt · model · size · time), secondary buttons, ⋯, Download far right.
 //       actions {index, buttons: [element | {label, run, title, icon}], more: items, trash: run, after: [elements], caption,
 //       inline}: caption [first, ...rest], strings or elements; inline puts it in the row, right before Download
-//   statusText(job) / statusLine(job)       "Image 1 of 3 · step 14 of 30 · ~50 s left" (string / <span class="status-line">)
+//   statusText(job) / statusLine(job)       "Image 1 of 3 · step 14 of 30 · ~50 s left" (string / <span class="status-line">);
+//       a long video "Video · clip 2 of 4 · Draft · step 3 of 8 · ~3 min left", waiting "Image · Waiting #2"; statusHead(job) without step and time
 //   timeLeft(job)                            "~50 s left" from the progress so far, or ""
 //   pill(state | job, opts) -> <span>       running / queued (opts.n, or the job's own place: "Waiting #2") / done / cancelled
 //       ("Stopped") / error ("Didn't finish"); any other word with opts.tone "ok" | "warn" | "err" | "run" | "neutral", opts.title.
@@ -30,7 +31,7 @@
 //   missingModel({screen, model, text, name}) -> <div>   "<Screen> needs <Model>", Install <Model> · <size>, Open Models;
 //       name: a shorter display name ("FaceFusion" for "FaceFusion 3.9")
 //   friendlyError(err | job, {kind}) -> {title, reason, short, action}   never "RuntimeError:"; action {label, href} or null
-//   errorCard(job, {onRetry, onDismiss, extra}) -> <div role="alert" data-job>   a failed job's card that stays: title, reason, a way out
+//   errorCard(job, {onRetry, onDismiss, extra}) -> <div role="alert" data-job>   a failed job's card that stays: "Didn't finish", why, a way out
 //       (extra: more secondary buttons after Try again, e.g. "Use Turbo")
 //   trashResult(job, index) -> Promise<boolean>   output `index` to the Trash, with an Undo toast
 //   kindLabel(kind), modelName(id)          "Face swap", "Qwen-Image 2.1": display names, never ids
@@ -50,8 +51,10 @@
 //       line "Image didn't finish · not enough memory" (no model name).
 //   failedToast(job)                         a failure on another screen: line + reason, and "Open <Screen>"
 //   faceLockNote(job, index?) -> "Face not locked · <reason>" | ""  (index: that output's note)   faceLockLine(job) -> <p class="lock-note"> (amber) | null
+//   lockSentence(job, index?) -> "Face not locked · FaceFusion stopped early. Kept as drawn." | ""   the words on screen
 //   waitingIndex(job) -> n                  "Waiting #n": its place among the waiting jobs only (1-based), 0 if not waiting
 //   waitingCount(screen?) -> n              waiting jobs, all or one screen's ("image", "video", "faceswap", "avatars")
+//   queueLine() -> "Joins the queue · Waiting #3" | ""   a job about to be sent: where it lands (make lines, Extend, the toast)
 //   stopButton(job, {title, compact, attrs}) -> <button>   the secondary "Stop" with a red ■, for any running or waiting job
 //   switchRow({label, effect, checked, onChange, disabled, reason, key}) -> <label class="switch-row">   an on/off option:
 //       the name, its one-line effect, a switch; disabled shows `reason` as text. row.input is the checkbox.
@@ -257,14 +260,15 @@ export function timeLeft(job) {
 }
 
 export function statusText(job) {
-  const s = job.stage || "", count = job.params?.count || 1;
-  if (job.state === "queued") return `${kindLabel(job.kind)} · waiting`;
+  const clip = /^Clip (\d+) of (\d+)(?: · )?/.exec(job.stage || ""); // a long video: "Clip 2 of 4 · Draft · step 3/8"
+  const s = (job.stage || "").slice(clip?.[0].length || 0), count = job.params?.count || 1;
+  if (job.state === "queued") return `${kindLabel(job.kind)} · Waiting #${waitingIndex(job)}`;
   if (job.state !== "running") return `${kindLabel(job.kind)} · ${pillWord(job)}`;
   const nth = /(?:Image|Edit) (\d+)(?:\/| of )(\d+)/.exec(s);
   let head = kindLabel(job.kind);
   if (nth) head += ` ${nth[1]} of ${nth[2]}`;
   else if (count > 1) head += ` ${Math.min(job.outputs.length + 1, count)} of ${count}`;
-  const parts = [head];
+  const parts = clip ? [head, `clip ${clip[1]} of ${clip[2]}`] : [head]; // its time left is for the whole video
   const step = /step (\d+)\s*\/\s*(\d+)/.exec(s);
   if (step) {
     const name = /^(.*?) · step/.exec(s)?.[1];
@@ -276,6 +280,8 @@ export function statusText(job) {
   if (left) parts.push(left);
   return parts.join(" · ");
 }
+// The sidebar's short form: no step, video phase or time left ("Avatar · Portrait 1 of 3", "Video · clip 2 of 4")
+export const statusHead = (job) => statusText(job).split(" · ").filter((x) => !/^step \d|left$|GB$|^(?:Draft|Upscaling|Refine|One pass)\b/.test(x)).join(" · ");
 export const statusLine = (job) => h("span", { class: "status-line", title: job.stage || null }, statusText(job));
 
 const PILLS = { running: ["Running", "run"], queued: ["Waiting", "neutral"], waiting: ["Waiting", "neutral"], done: ["Done", "ok"],
@@ -384,17 +390,20 @@ export function friendlyError(err, { kind } = {}) {
   return { title: rule ? `${rule[1]}${model ? ` for ${model}` : ""}` : `${kindLabel(kind)} didn't finish`, reason, short: short || reason, action: rule?.[3] || null };
 }
 
+// R2 "Failures" (r4 #28): the title is always "Didn't finish", the cause and reason its own sentences, Try again first
+// (primary), then the job's own way out, then Open Monitor (or the page that fixes it: Models, Settings)
 export function errorCard(job, { onRetry, onDismiss, extra = [] } = {}) {
   const { title, reason, action: way } = friendlyError(job);
+  const cause = /didn't finish$/.test(title) ? "" : `${title.replace(/[.]$/, "")}.`; // "Not enough memory for Qwen-Image 2.1."
+  const out = way && way.href !== "#monitor" ? way : { label: "Open Monitor", href: "#monitor" };
   return h("div", { class: "err-card", role: "alert", "data-job": job?.id || null }, // data-job: the crash note hides behind its own job's card
     h("span", { style: "display:contents", html: ICONS.alert }),
-    h("div", {}, h("h3", {}, title), reason && h("p", {}, reason)),
+    h("div", {}, h("h3", {}, "Didn't finish"), (cause || reason) && h("p", {}, [cause, reason].filter(Boolean).join(" "))),
     onDismiss && button("quiet", "", { icon: "close", title: "Dismiss", compact: true, onClick: onDismiss }),
     h("div", { class: "err-acts" },
       onRetry && button("primary", "Try again", { compact: true, onClick: onRetry }),
       extra,
-      way && h("a", { class: "bt bt-secondary bt-sm", href: way.href }, way.label),
-      !way && button("secondary", "Show log", { compact: true, onClick: () => api.open("logs").catch((e) => toast(e.message, true)) })));
+      h("a", { class: "bt bt-secondary bt-sm", href: out.href }, out.label)));
 }
 
 export async function trashResult(job, index = 0) {
@@ -543,7 +552,15 @@ export function faceLockNote(job, index) {
   if (found) return `Face not locked · ${found[1]}`;
   return `Face not locked · ${/content|exit 3/i.test(n) ? "FaceFusion's content check stopped it" : /no (?:source )?face/i.test(n) ? "no face found" : "FaceFusion stopped before it finished"}`;
 }
-export const faceLockLine = (job) => { const n = faceLockNote(job); return n ? h("p", { class: "lock-note", role: "note" }, icon("alert"), h("span", {}, n)) : null; };
+// "Face not locked · FaceFusion stopped early. Kept as drawn." (r4 #29): what happened and what you got, one sentence each
+const LOCK_WHY = [[/content check/i, "FaceFusion's content check refused it"], [/no face found/i, "No face was found"],
+  [/not enough memory/i, "Not enough memory for FaceFusion"], [/was not found in the picture/i, null], [/./, "FaceFusion stopped early"]];
+export function lockSentence(job, index) {
+  const said = faceLockNote(job, index).replace(/^Face not locked · /, "");
+  if (!said) return "";
+  return `Face not locked · ${LOCK_WHY.find(([re]) => re.test(said))[1] || said}. Kept as drawn.`;
+}
+export const faceLockLine = (job) => { const n = lockSentence(job); return n ? h("p", { class: "lock-note", role: "note" }, icon("alert"), h("span", {}, n)) : null; };
 
 // The server's run order (state.waiting) when it has been read, else oldest first
 const waitingJobs = () => {
@@ -553,6 +570,8 @@ const waitingJobs = () => {
 };
 export const waitingIndex = (job) => waitingJobs().findIndex((j) => j.id === job.id) + 1;
 export const waitingCount = (screen) => waitingJobs().filter((j) => !screen || screenOf(j.kind) === screen).length;
+// A new job's place before it is sent, for the make lines and the toast (R2: one number, "Waiting #n"): "" when the Mac is free
+export const queueLine = () => [...state.jobs.values()].some((j) => j.state === "running" || j.state === "queued") ? `Joins the queue · Waiting #${waitingCount() + 1}` : "";
 
 export function stopButton(job, { title, compact = true, attrs = {} } = {}) {
   return button("secondary", "Stop", { icon: "stop", compact, attrs,

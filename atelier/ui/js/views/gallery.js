@@ -2,7 +2,7 @@
 // segmented control, Favourites as a toggle, the model as a popup that lights up when it filters, search with ⌘F.
 
 import { api, avatarOf, jobsOf, screenOf, state, subscribe, teamOf } from "../store.js";
-import { button, contextMenu, emptyState, fmt, friendlyError, jobTime, kindLabel, modelName, moreMenu, openMenu, rovingFocus, statusText } from "../kit.js";
+import { button, contextMenu, emptyState, fmt, friendlyError, jobTime, kindLabel, modelName, moreMenu, openMenu, rovingFocus, statusHead, statusText } from "../kit.js";
 import { downloadButton, h, isVideo, lightbox, media, mediaUrl, toast } from "../ui.js";
 import { openCompare } from "./compare.js";
 import { lightboxActions, nth, openInStudio, plainPrompt, useIn } from "./studio.js";
@@ -395,7 +395,6 @@ export function galleryView() {
 
   // the queue's run order is the server's (the drawer can reorder it); jobs it does not list yet go last, oldest first
   const queuePos = (j) => (state.waiting.includes(j.id) ? state.waiting.indexOf(j.id) : 1e6 + j.created);
-  const queuedInOrder = () => jobsOf("").filter((x) => x.state === "queued").sort((a, b) => queuePos(a) - queuePos(b));
   let queuedSeen = null;
   const askOrder = () => { // a job joined or left the queue: ask for the order again, as the drawer does
     const ids = jobsOf("").filter((x) => x.state === "queued").map((x) => x.id).sort().join();
@@ -407,9 +406,9 @@ export function galleryView() {
   const syncPending = () => groups.querySelectorAll(".g-pend").forEach((el) => {
     const j = state.jobs.get(el.dataset.pend);
     if (!j) return;
-    const parts = statusText(j).split(" · "), waiting = queuedInOrder();
-    const head = j.state === "queued" ? `${kindLabel(j.kind)} · waiting` : parts[0];
-    const sub = j.state === "queued" ? `#${waiting.indexOf(j) + 1} in queue` : parts.find((x) => /left$/.test(x)) || parts[1];
+    const parts = statusText(j).split(" · "); // "Image · Waiting #2" while it waits, the same words as every screen
+    const head = j.state === "queued" ? parts.join(" · ") : statusHead(j);
+    const sub = j.state === "queued" ? "" : parts.find((x) => /left$/.test(x));
     el.querySelector("b").textContent = head;
     el.querySelector("small").textContent = [modelName(j.model), sub].filter(Boolean).join(" · ");
     el.querySelector("i").style.width = `${Math.round((j.state === "running" ? j.progress || 0 : 0) * 100)}%`;
