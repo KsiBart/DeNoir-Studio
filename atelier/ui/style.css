@@ -1786,3 +1786,27 @@ dialog.av-view[open] { display: grid; grid-template-columns: minmax(0, 460px) mi
 .label-row { min-height: 28px; } /* the label keeps its gap above the field when Enhance hides (R4 #81) */
 .fs-name small .nw { white-space: nowrap; } /* R4 #82: "Photo · 768×571" breaks only between its parts */
 .fs-controls .switch-row { margin: 0; }
+/* R4 #38: the GPU memory card turns amber while a job waits for memory */
+.mon .mon-tile.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
+.mon-tile.warn .mon-read { color: var(--warn); }
+/* R4 #41: an error toast fits its title on one line and its reason on up to three */
+.toast { max-width: 520px; }
+.toast-failed small { max-width: 400px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+/* R4 #85: the crash note overlays the top of the screen as a strip; it never pushes the page down */
+.crash { position: fixed; top: 12px; left: calc(224px + 16px); right: 16px; z-index: 15; margin: 0; box-shadow: 0 12px 30px -14px #000c; }
+/* R4 #43: Test connection's result beside the button for 5 s */
+.set-tested { font-size: 12.5px; color: var(--ok); white-space: nowrap; }
+.set-tested.err { color: var(--err); }
+/* R4 #90: the storage bar's legend */
+.set-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.set-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-left: 6px; }
+.set-legend i:first-child { margin-left: 0; }
+.set-legend i.other { background: color-mix(in srgb, var(--muted) 45%, var(--panel-2)); }
+.set-legend i.free { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--border); }
+/* R4 #92: search marks without padding; the matching sections lit in the index, nothing else; controls on the row title's line */
+.settings-body mark { padding: 0; border-radius: 2px; }
+.settings-index.searching .settings-link:not(.hit) { background: none; color: var(--muted); }
+.settings-index.searching .settings-link.hit { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.set-row { align-items: start; }
+.set-row > div:first-child { padding-top: 5px; }
+.set-row.full > div:first-child, .set-row.set-sub > div:first-child { padding-top: 0; }
