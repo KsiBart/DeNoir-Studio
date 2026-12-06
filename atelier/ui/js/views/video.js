@@ -6,8 +6,8 @@ import { openQueue } from "./queue.js";
 import { enhancer, hint as chips } from "./enhance.js";
 
 const SIZES = { "16:9": [1280, 704], "9:16": [704, 1280], "1:1": [960, 960], "3:2": [768, 512] };
-const LENGTHS = [3, 5, 8, 10]; // seconds; [URGENT] fixed steps instead of the 2-10 s slider (ux2 board 2, v1)
-const LONG = [20, 30, 45, 60, 90]; // one job of joined clips (long_video.py, owner 2026-12-06): the lengths above the model's longest clip
+// seconds, one row for every length (r4 #26): past the model's longest clip it is one job of joined clips (long_video.py)
+const LENGTHS = [3, 5, 10, 15, 30, 60, 90];
 const form = { model: null, prompt: "", negative_prompt: "", ratio: "16:9", width: 1280, height: 704, seconds: 5, fps: 24, seed: "", image: null, aspect: null, fast: false, avatars: [], face_lock: true, vary_expression: true, vary_hair: false,
   from: null }; // from: the start image is a frame of a clip (R2 V4): {label: "Last frame", prompt, ratio}
 // "Original": the start image's shape at the pixel count of the model's default size, on LTX's grid (engines.GRID)
@@ -27,11 +27,14 @@ const clipsOf = (seconds, fps) => {
   const n = Math.ceil((frames - 1) / (longest - 1));
   return Array(n).fill(Math.max(8, Math.round((frames - 1) / n / 8) * 8) + 1);
 };
-function rate(fast) {
+const rateRuns = (fast, low) => jobsOf("video").filter((j) => j.kind === "video" && j.state === "done" && j.started && j.finished && !!j.params.fast === fast && j.params.frames && j.params.width && !!j.params.low_memory === low).slice(0, 5);
+function rate(fast, other = true) {
   const low = lowMemory(); // low-memory runs are slower: only runs in the same mode count
-  const runs = jobsOf("video").filter((j) => j.kind === "video" && j.state === "done" && j.started && j.finished && !!j.params.fast === fast && j.params.frames && j.params.width && !!j.params.low_memory === low).slice(0, 5);
+  const runs = rateRuns(fast, low);
   const first = videoModel()?.estimate_s; // the server's guess for this Mac and mode: {best, fast} seconds for 5 s at 16:9
-  if (!runs.length) return (first?.[fast ? "fast" : "best"] ?? DEFAULT_SECONDS[fast ? "fast" : "best"]) / BASE;
+  const guess = (f) => (first?.[f ? "fast" : "best"] ?? DEFAULT_SECONDS[f ? "fast" : "best"]) / BASE;
+  // no run in this mode yet: the other mode's runs scaled by the guessed ratio, so Fast never just repeats Best (r4 #26)
+  if (!runs.length) return other !== false && rateRuns(!fast, low).length ? rate(!fast, false) * (guess(fast) / guess(!fast)) : guess(fast);
   return runs.reduce((s, j) => s + (j.finished - j.started) / (j.params.frames * j.params.width * j.params.height), 0) / runs.length;
 }
 // a long video: its clips one after another, each estimated as a single clip
@@ -262,7 +265,7 @@ export function videoView() {
     const chipped = !setting("prompt_helper") && (chips.camera || chips.motion);
     const clips = clipsOf(form.seconds, form.fps).length; // a long video says how it is made
     why.replaceChildren(empty ? `No prompt: the photo moves ${chipped ? "as Camera and Motion say" : "naturally"} · ` : "",
-      `${form.seconds} s${clips > 1 ? `, ${clips} clips joined` : ""} · ${form.ratio || shapeOf(form)} · ${busy || cont || empty || clips > 1 ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
+      `${fmt.duration(form.seconds)} · ${form.ratio || shapeOf(form)} · ${busy || cont || empty || clips > 1 ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
       h("b", {}, about(estimate(form.fast))), ...(cont ? [" · continues a clip"] : busy ? [` · ${busy}`] : lowMemory() ? [" · ", h("span", { class: "nowrap" }, "Low-memory mode")] : [])); // the server is this Mac: no "on this Mac" (r4 #11)
   };
 
@@ -342,8 +345,8 @@ export function videoView() {
       if (form.image === n) build();
     };
     const shapes = [form.image && form.aspect && "Original", ...Object.keys(SIZES)].filter(Boolean);
-    const long = LONG.filter((x) => x > clipMax()), short = [...LENGTHS, ...(clipMax() >= 15 ? [15] : [])]; // 15 s: one clip since 2026-12-06
-    const lengths = short.includes(form.seconds) || long.includes(form.seconds) ? short : [...short, form.seconds].sort((a, b) => a - b); // a reused 7 s clip keeps its length
+    const lengths = LENGTHS.includes(form.seconds) ? LENGTHS : [...LENGTHS, form.seconds].sort((a, b) => a - b); // a reused 8 s clip keeps its length
+    const joined = clipsOf(form.seconds, form.fps).length;
     const people = avatarPicker(form, build);
     const hint = people.querySelector?.(".av-lbl small"); // v14: this screen makes clips, not pictures
     if (hint) hint.textContent = hint.textContent.replace("every picture", "every clip");
@@ -361,9 +364,9 @@ export function videoView() {
             if (r === "Original") original(); else { form.ratio = r; [form.width, form.height] = SIZES[r]; }
             build();
           }),
-          seg("Length", lengths.map((s) => [s, `${s} s`]), form.seconds, (s) => { form.seconds = s; build(); }),
-          long.length > 0 && seg("Long", long.map((s) => [s, s < 60 ? `${s} s` : `${s / 60} min`, null, `${s} s: ${clipsOf(s, form.fps).length} clips, each starting from the last frame of the one before, joined into one video`]),
+          seg("Length", lengths.map((s) => [s, fmt.duration(s), null, clipsOf(s, form.fps).length > 1 ? `${clipsOf(s, form.fps).length} clips, each starting from the last frame of the one before, joined into one video` : null]),
             form.seconds, (s) => { form.seconds = s; build(); }),
+          joined > 1 && h("p", { class: "clip-note" }, `Joined from ${joined} clips`),
           seg("Quality", [[false, "Best", approx(estimate(false)), "Draft at half size, upscale, then refine at full size"], [true, "Fast", approx(estimate(true)), "One pass at full size: quicker, a little less detail"]],
             form.fast, (f) => { form.fast = f; build(); })),
         h("details", {}, h("summary", {}, "Advanced: avoid, frame rate, seed"), h("div", {},
