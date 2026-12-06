@@ -1810,3 +1810,24 @@ dialog.av-view[open] { display: grid; grid-template-columns: minmax(0, 460px) mi
 .set-row { align-items: start; }
 .set-row > div:first-child { padding-top: 5px; }
 .set-row.full > div:first-child, .set-row.set-sub > div:first-child { padding-top: 0; }
+/* R4 #46: the avatar sheet's "Close esc" at its top left; the sheet stays inside the content column */
+.av-view-head { justify-content: flex-start; flex-wrap: wrap; }
+.av-view-x { margin: -4px 0 0 -4px; order: -1; }
+dialog.sheet.av-view { margin-left: calc(224px + (100vw - 224px - min(960px, 94vw - 224px)) / 2); width: min(960px, calc(94vw - 224px)); }
+/* R4 #88: on a narrow card the "Needs your check" pill takes its own line */
+@media (max-width: 1360px) { .av-head { flex-wrap: wrap; } .av-head > .pill { order: -1; } }
+/* R4 #87: Gallery toolbar buttons with words when there is room; icon only, tooltip with the shortcut, when narrow */
+.g-tbtn.g-lbl .g-k { margin-left: 2px; }
+@container (max-width: 1120px) {
+  .g-tbtn.g-lbl { width: 34px; padding: 0; justify-content: center; }
+  .g-tbtn.g-lbl > span, .g-tbtn.g-lbl > .g-k { display: none; }
+}
+/* R4 #89: light mode dims what is dropped or not picked with a dark scrim, and the "to Trash" chip is white with red text */
+:root[data-theme="light"] .compare-grid.some figure:not(.on) img { opacity: 1; filter: brightness(.6) saturate(.7); }
+:root[data-theme="light"] .compare .to-trash { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+:root[data-theme="light"] .g-selecting .g-tile:not(.sel) > img, :root[data-theme="light"] .g-selecting .g-tile:not(.sel) > video { opacity: 1; filter: brightness(.6); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .compare-grid.some figure:not(.on) img { opacity: 1; filter: brightness(.6) saturate(.7); }
+  :root:not([data-theme="dark"]) .compare .to-trash { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+  :root:not([data-theme="dark"]) .g-selecting .g-tile:not(.sel) > img, :root:not([data-theme="dark"]) .g-selecting .g-tile:not(.sel) > video { opacity: 1; filter: brightness(.6); }
+}

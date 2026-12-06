@@ -1,7 +1,7 @@
 import { chooseLine, dropZone, h, toast } from "../ui.js";
 import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withChips, withPeople } from "./studio.js";
 import { api, jobsOf, setting, state, subscribe, teamOf } from "../store.js";
-import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, rovingFocus, statusText, stopButton, waitingIndex } from "../kit.js";
+import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, rovingFocus, runName, statusText, stopButton, waitingIndex } from "../kit.js";
 import { openQueue } from "./queue.js";
 import { enhancer, hint as chips } from "./enhance.js";
 
@@ -143,7 +143,7 @@ function startsAfter(job) {
   const first = all.find((j) => j.state === "running");
   const ahead = waitingIndex(job) > 1;
   const left = first && first.progress >= 0.03 && first.started ? ((Date.now() / 1000 - first.started) * (1 - first.progress)) / first.progress : null;
-  return first ? `Starts after ${statusText(first).split(" · ")[0]}${!ahead && left != null ? `, in ${about(left)}` : ""}` : "Starts when the Mac has room";
+  return first ? `Starts after ${runName(first)}${!ahead && left != null ? `, in ${about(left)}` : ""}` : "Starts when the Mac has room"; // R4 #93
 }
 
 // A video you are not watching (R2 V2): one slim line above the toolbar of the clip you are, never a card over it.

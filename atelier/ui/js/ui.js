@@ -1,7 +1,7 @@
 // Small DOM helpers shared by all views. No framework: `h(tag, props, ...children)` builds elements.
 
 import { api, jobsOf, likeness as scoresOf, state, teamOf } from "./store.js";
-import { button, closeEsc, emptyState, faceLockNote, fmt, jobTime, kindLabel, likeness, modelName, player, rovingFocus, trashResult } from "./kit.js";
+import { button, closeEsc, emptyState, faceLockNote, fmt, icon, jobTime, kindLabel, likeness, modelName, player, rovingFocus, trashResult } from "./kit.js";
 import { lightboxActions, nth, plainPrompt } from "./views/studio.js";
 
 export function h(tag, props = {}, ...children) {
@@ -190,8 +190,8 @@ export function pickFromGallery({ video = false, max = 1 } = {}) {
         "aria-label": [what, vid && "video", x.j.outputs.length > 1 && `${x.i + 1} of ${x.j.outputs.length}`].filter(Boolean).join(", "), onclick: () => choose(x) },
       vid ? h("img", { src: `/api/jobs/${x.j.id}/poster?index=${x.i}`, loading: "lazy", alt: "" }) : media(x.out),
       h("span", { class: "g-ck", "aria-hidden": "true", html: CHECK_ICON }),
-      vid && h("span", { class: "g-br" }, h("span", { class: "g-pill" }, "Video")),
-      h("span", { class: "g-cap", "aria-hidden": "true" }, h("b", {}, what), h("small", {}, fmt.date(x.j.finished || x.j.created))));
+      vid && h("span", { class: "g-br" }, h("span", { class: "g-pill" }, icon("play"), (x.j.params.duration ?? x.j.params.seconds) ? fmt.duration(x.j.params.duration ?? x.j.params.seconds) : "Video")), // the Gallery's own tile badge (R4 #87)
+      h("span", { class: "g-cap", "aria-hidden": "true" }, h("b", {}, what), h("small", {}, [modelName(x.j.model), fmt.date(x.j.finished || x.j.created)].filter(Boolean).join(" · "))));
     };
     let shown = 0;
     const more = () => { // a page at a time, as the list scrolls
@@ -204,8 +204,9 @@ export function pickFromGallery({ video = false, max = 1 } = {}) {
     const body = h("div", { class: "gpick-body", onscroll: () => body.scrollTop + body.clientHeight > body.scrollHeight - 400 && more() });
     grid.addEventListener("focusin", (e) => e.target.dataset.n >= shown - 12 && more()); // arrows near the end bring the next page
     dlg.append(
+      // a sheet that commits closes with Cancel only (R4 #46)
       h("div", { class: "gpick-head" }, h("h2", { id: "gpick-title" }, "Pick from Gallery"),
-        h("small", {}, `${video ? "Pictures and videos" : "Pictures"}, newest first${many ? ` · up to ${max}` : ""}`), closeEsc(() => end([]))),
+        h("small", {}, `${video ? "Pictures and videos" : "Pictures"}, newest first${many ? ` · up to ${max}` : ""}`)),
       body,
       h("div", { class: "sheet-acts" }, h("small", { class: "gpick-keys", "aria-hidden": "true" }, many ? "← → ↑ ↓ move · ↩ select · esc close" : "← → ↑ ↓ move · ↩ pick · esc close"),
         button("secondary", "Cancel", { onClick: () => end([]) }), add));
@@ -215,7 +216,7 @@ export function pickFromGallery({ video = false, max = 1 } = {}) {
     dlg.addEventListener("keydown", (e) => { if (many && e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); use(picked); } }, true); // before the grid's ↩ toggles a tile
     document.body.append(dlg);
     dlg.showModal();
-    (grid.querySelector(".g-tile") || dlg.querySelector(".close-esc")).focus();
+    (grid.querySelector(".g-tile") || dlg.querySelector(".sheet-acts .bt")).focus();
   });
 }
 const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';

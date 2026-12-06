@@ -51,6 +51,7 @@
 //   failedToast(job)                         a failure on another screen: line + reason, and "Open <Screen>"
 //   faceLockNote(job, index?) -> "Face not locked · <reason>" | ""  (index: that output's note)   faceLockLine(job) -> <p class="lock-note"> (amber) | null
 //   waitingIndex(job) -> n                  "Waiting #n": its place among the waiting jobs only (1-based), 0 if not waiting
+//   runName(job) -> "the Image run (3 pictures)" | "the Video job"   what a waiting job starts after
 //   waitingCount(screen?) -> n              waiting jobs, all or one screen's ("image", "video", "faceswap", "avatars")
 //   stopButton(job, {title, compact, attrs}) -> <button>   the secondary "Stop" with a red ■, for any running or waiting job
 //   switchRow({label, effect, checked, onChange, disabled, reason, key}) -> <label class="switch-row">   an on/off option:
@@ -554,6 +555,11 @@ const waitingJobs = () => {
   return q.sort((a, b) => at(a) - at(b) || a.created - b.created);
 };
 export const waitingIndex = (job) => waitingJobs().findIndex((j) => j.id === job.id) + 1;
+// "the Image run (3 pictures)", "the Video job": what a waiting job starts after, never "Image 1 of 3" (R4 #93)
+export function runName(job) {
+  const n = job.params?.count || 1;
+  return `the ${kindLabel(job.kind)} ${n > 1 ? `run (${n} ${job.kind === "image" ? "pictures" : "files"})` : "job"}`;
+}
 export const waitingCount = (screen) => waitingJobs().filter((j) => !screen || screenOf(j.kind) === screen).length;
 
 export function stopButton(job, { title, compact = true, attrs = {} } = {}) {

@@ -1,7 +1,7 @@
 // Avatars: a person made once (from a description, or from your photos) and reused in Image and Video.
 
 import { api, state, subscribe, teamOf } from "../store.js";
-import { button, contextMenu, emptyState, fmt, friendlyError, icon, likeness as inWords, moreMenu, pill, rovingFocus, statusText, stopButton, timeLeft } from "../kit.js";
+import { button, closeEsc, contextMenu, emptyState, fmt, friendlyError, icon, likeness as inWords, moreMenu, pill, rovingFocus, runName, stopButton, timeLeft } from "../kit.js";
 import { galleryLink, h, mediaUrl, pct, toast } from "../ui.js";
 import { useAvatarInImage } from "./image.js";
 import { useAvatarInVideo } from "./video.js";
@@ -57,7 +57,7 @@ function openSheet(tab) {
   const ready = () => form.name.trim() && (form.from === "describe" ? form.description.trim() : form.person && form.consent);
   const update = () => {
     const who = form.name.trim() || "avatar";
-    go.querySelector("span").textContent = `Draw ${who}`;
+    go.querySelector("span").textContent = `${form.from === "photos" ? "Cut out" : "Draw"} ${who}`; // nothing is drawn from photos (R4 #88)
     go.disabled = !ready();
     go.title = go.disabled ? (!form.name.trim() ? "Give the avatar a name" : form.from === "describe" ? "Describe what they look like"
       : !form.person ? "Add photos and pick the person" : "Tick that the person is fictional or agreed to it") : "";
@@ -202,7 +202,7 @@ function usedIn(a) {
 function drawing(a, job) {
   if (!job || job.state === "queued") { // the tile's pill already says "Waiting #n": say what runs first
     const first = [...state.jobs.values()].find((j) => j.state === "running");
-    return first ? `Starts after ${statusText(first).split(" · ")[0]}` : "Starts when the Mac has room";
+    return first ? `Starts after ${runName(first)}` : "Starts when the Mac has room";
   }
   const step = /step (\d+)\s*(?:\/|of)\s*(\d+)/i.exec(job.stage || ""), left = timeLeft(job);
   let head;
@@ -311,9 +311,9 @@ function avatarCard(a) {
       button("secondary", photo ? "Cut out again" : "Draw again", { icon: REDO, compact: true, title: photo ? "Cut them out of your photos again" : "Draw the pictures again", onClick: () => drawAgain(a) }),
     ];
     more = moreMenu(() => [
-      photo && { label: "Someone else in these photos…", run: () => someoneElse(a) },
+      photo && { label: "Someone else…", title: "Drop this one and pick someone else in your photos", run: () => someoneElse(a) },
       { label: "Rename", run: () => rename(name, a) },
-    ], { compact: true, label: `More for ${a.name}`, remove: { label: "Delete draft…", run: () => api.deleteAvatar(a.id).catch(fail),
+    ], { compact: true, label: `More for ${a.name}`, remove: { label: `Delete ${a.name}…`, run: () => api.deleteAvatar(a.id).catch(fail),
       confirm: { title: `Delete the draft of ${a.name}?`, text: "Its pictures go with it. Your own photos are not touched.", ok: "Delete" } } });
   } else if (failed) {
     meta = stop ? (job?.finished ? `You stopped the drawing · ${clock(job.finished)}` : "You stopped the drawing") : friendlyError(a.error || job || "", { kind: "avatar" }).reason;
@@ -341,7 +341,8 @@ function avatarCard(a) {
     h("div", { class: "av-body" },
       h("div", { class: "av-head" }, h("div", { class: "av-id" }, name, meta && h("p", { class: "av-meta" }, meta)), side),
       status,
-      busy && h("div", { class: "bar", role: "progressbar", "aria-label": `Drawing ${a.name}`, "aria-valuenow": Math.round((job?.progress || 0) * 100) },
+      // no empty bar while it waits: it reads as stalled (R4 #93)
+      busy && job?.state === "running" && h("div", { class: "bar", role: "progressbar", "aria-label": `Drawing ${a.name}`, "aria-valuenow": Math.round((job?.progress || 0) * 100) },
         h("i", { style: `width:${pct(job?.progress || 0)}` })),
       note && h("p", { class: "av-note" }, note),
       (acts.filter(Boolean).length > 0 || more) && h("div", { class: "av-acts" }, acts, more && h("span", { class: "grow" }), more)));
@@ -424,9 +425,9 @@ function openAvatar(id, { at = 0 } = {}) {
 
     const used = usage(a);
     const head = h("div", { class: "av-view-head" },
+      closeEsc(close, { cls: "av-view-x" }), // "Close esc" top left, as every full view (R2, R4 #46)
       h("div", { class: "av-view-title" }, h("h2", { id: "av-view-title" }, a.name),
-        draft ? pill("check", { label: "Needs your check", tone: "warn" }) : busy && job ? pill(job) : null),
-      button("quiet", "", { icon: "close", title: "Close (esc)", cls: "av-view-x", onClick: close }));
+        draft ? pill("check", { label: "Needs your check", tone: "warn" }) : busy && job ? pill(job) : null));
     const meta = h("p", { class: "av-view-meta" }, draft ? "From your photos · not saved yet" : busy ? drawing(a, job)
       : used ? [`Used in ${used} · `, h("button", { type: "button", class: "av-used", onclick: () => { close(); showPersonInGallery(a.id); } }, "Show in Gallery")] : "Not used yet");
     const picked = photo && a.face_url && h("div", { class: "av-view-who" }, h("img", { src: a.face_url, alt: "" }),
@@ -435,14 +436,18 @@ function openAvatar(id, { at = 0 } = {}) {
     const scores = (a.likeness || []).filter((x) => x != null);
     const score = cur?.score ?? (scores.length ? Math.max(...scores) : null);
     const room = MAX_PHOTOS - src.filter((x) => x.person).length; // avatars.MAX_REFS counts only the photos the person is in
-    const alike = photo && score != null && (() => {
+    // the likeness is tied to the photo it measures; a photo of someone else says so instead (R4 #45)
+    const measured = cur?.score != null ? cur.label : views[(a.likeness || []).indexOf(score)]?.label;
+    const alike = photo && cur && !cur.cover ? h("section", { class: "av-view-alike", "aria-label": "How alike" }, h("h3", {}, "How alike"),
+      h("p", {}, `Not used: ${cur.label.replace(/^Photo \d+ · /, "")}. This photo isn't compared.`))
+    : photo && score != null && (() => {
       const w = inWords(score), alone = src.filter((x) => x.person).length < 2;
-      return h("section", { class: "av-view-alike", "aria-label": "How alike" }, h("h3", {}, "How alike"),
+      return h("section", { class: "av-view-alike", "aria-label": `How alike · ${measured || "best photo"}` }, h("h3", {}, `How alike · ${measured || "best photo"}`),
         h("div", { class: "av-alike-row" }, h("b", {}, w.word), h("span", {}, score.toFixed(2))),
         h("div", { class: "av-alike-bar", role: "img", "aria-label": `${w.word}, ${score.toFixed(2)} on a scale where 0.5 is the same person` },
           h("i", { style: `left:${Math.max(0, Math.min(100, score * 100))}%` })),
         h("div", { class: "av-alike-scale" }, h("span", {}, "Someone else"), h("span", {}, "0.5 · same person"), h("span", {}, "Identical")),
-        h("p", {}, `The cut-out is compared with the face you picked.${alone ? ` Only one photo shows ${a.name}${busy || room < 1 ? "." : `: add ${room > 1 ? `1–${Math.min(3, room)} more` : "one more"} of them for a steadier likeness.`}` : ""}`));
+        h("p", {}, `The cut-out is compared with the face you picked.${alone ? ` Only one photo shows ${a.name}${busy || room < 1 ? "." : `: add ${room > 1 ? `1–${room} more` : "one more"} of them for a steadier likeness.`}` : ""}`));
     })();
     const input = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: () => addPhotos(a, input.files) });
     const gal = !adding && room > 0 && galleryLink((names) => addPhotos(a, names), { max: room, label: "pick from Gallery" });
@@ -451,7 +456,7 @@ function openAvatar(id, { at = 0 } = {}) {
       ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove("over"); addPhotos(a, e.dataTransfer.files); } },
     h("h3", {}, `Add photos of ${a.name}`),
     h("div", {}, button("secondary", adding ? "Adding…" : "Add photos…", { icon: PHOTO_PLUS, compact: true, disabled: adding, onClick: () => input.click() }),
-      h("small", {}, "or drop them here", ...(gal ? [", or ", gal] : []), ` · up to ${room}`), input));
+      h("small", {}, "or drop them here", ...(gal ? [", or ", gal] : []), ` · ${room} more at most, ${MAX_PHOTOS} in all`), input)); // one limit: 1–4 photos (R4 #88)
     const desc = !photo && a.description && h("section", { class: "av-view-desc" }, h("h3", {}, "Description"), h("p", {}, a.description),
       !busy && button("quiet", "Edit description…", { compact: true, onClick: () => { close(); editDescription(a); } }));
     const acts = draft ? [
@@ -493,7 +498,7 @@ function empty() {
     text: "Draw a person once — a portrait, a side view and a full body — then pick them in Image or Video and they keep the same face.",
     actions: [tile(DESCRIBE, "Describe a person", "Age, face, hair, eyes, marks. Best for fictional characters.", h("span", {}, "Describe… ", h("kbd", {}, "⌘N")), "describe"),
       state.features?.avatar_photos !== false && tile(CAMERA, "From photos", "1–4 photos of someone who agreed to it; you pick the person.", "Choose photos…", "photos")],
-    foot: ["Takes about 2 minutes on this Mac · Face lock needs FaceFusion ", ff ? "(installed)" : h("a", { href: "#models" }, "(install it in Models)")] });
+    foot: ["Takes about 2 minutes on this Mac · ", ff ? "Face lock uses FaceFusion, installed" : ["Face lock needs FaceFusion · ", h("a", { class: "link-btn", href: "#models" }, "Install it")]] }); // a normal accent link (R4 #86)
   el.classList.add("av-empty");
   return el;
 }

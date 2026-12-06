@@ -134,13 +134,14 @@ export function galleryView() {
     openMenu(modelBtn, [{ label: "All models", icon: model ? I.none : I.check, run: () => { model = ""; render(); } }, "-",
       ...used.map((id) => ({ label: modelName(id), icon: id === model ? I.check : I.none, run: () => { model = id; render(); } }))]);
   } });
-  const sizeBtn = h("button", { type: "button", class: "g-tbtn g-icon", title: "Larger tiles", "aria-label": "Larger tiles", "aria-pressed": String(big), html: I.grid,
+  const sizeBtn = h("button", { type: "button", class: "g-tbtn g-lbl", title: "Larger tiles", "aria-label": "Larger tiles", "aria-pressed": String(big), html: `${I.grid}<span>Larger tiles</span>`,
     onclick: () => { big = !big; localStorage.setItem("gallery.big", big ? "1" : "0"); sizeBtn.setAttribute("aria-pressed", String(big)); root.classList.toggle("g-big", big); } });
   const search = h("input", { type: "search", placeholder: "Search prompts", "aria-label": "Search prompts", "aria-keyshortcuts": "Meta+F",
     oninput: () => { query = search.value.trim(); render(); },
     onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = ""; query = ""; render(); } } });
   const searchBox = h("label", { class: "g-search" }, h("span", { style: "display:contents", html: I.search }), search, h("kbd", { "aria-hidden": "true" }, "⌘F"));
   const setKind = (k) => { kind = k; render(); };
+  search.addEventListener("blur", () => setTimeout(() => syncTokens())); // folded again: its chip shows the search is on
   const syncToolbar = () => {
     seg.querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.kind === kind); b.setAttribute("aria-pressed", String(b.dataset.kind === kind)); });
     favBtn.classList.toggle("act", fav);
@@ -249,7 +250,7 @@ export function galleryView() {
 
   // ---- Info (⌘I): the prompt, settings and file, and what you can do with this run, all in words ----
   const pane = h("aside", { class: "g-info", "aria-label": "Info" });
-  const infoBtn = h("button", { type: "button", class: "g-tbtn g-icon", title: "Info (⌘I)", "aria-label": "Info", "aria-keyshortcuts": "Meta+I", html: I.info, onclick: () => toggleInfo() });
+  const infoBtn = h("button", { type: "button", class: "g-tbtn g-lbl", title: "Info (⌘I)", "aria-label": "Info", "aria-keyshortcuts": "Meta+I", html: `${I.info}<span>Info</span><kbd class="g-k" aria-hidden="true">⌘I</kbd>`, onclick: () => toggleInfo() });
   const toggleInfo = (on = !info) => {
     info = on;
     localStorage.setItem("gallery.info", info ? "1" : "0");
@@ -366,10 +367,12 @@ export function galleryView() {
   const syncTokens = () => {
     const token = (label, drop) => h("button", { type: "button", class: "g-tok", title: `Remove the filter ${label}`, onclick: () => apply({ ...filters(), ...drop }) },
       label, h("span", { style: "display:contents", html: I.x }));
-    const all = [query && token(`“${query}”`, { q: "" }), kind && token(KINDS[kind], { kind: "" }), fav && token("Favourites", { fav: false }), model && token(modelName(model), { model: "" }),
-      person && token(`With ${avatarOf(person)?.name || "an avatar"}`, { person: "" })].filter(Boolean);
+    // chips only for filters without a control of their own: the avatar filter, and a search while its field is folded to
+    // an icon (narrow column); the kind, Favourites and Model controls light up themselves (R4 #50)
+    const folded = searchBox.offsetWidth > 0 && searchBox.offsetWidth < 60;
+    const all = [query && folded && token(`“${query}”`, { q: "" }), person && token(`With ${avatarOf(person)?.name || "an avatar"}`, { person: "" })].filter(Boolean);
     tokens.hidden = !all.length;
-    tokens.replaceChildren(...all, ...(all.length ? [h("button", { type: "button", class: "g-link", onclick: clearAll }, "Clear all")] : []));
+    tokens.replaceChildren(...all, ...(all.length > 1 ? [h("button", { type: "button", class: "g-link", onclick: clearAll }, "Clear all")] : []));
   };
   const nounOf = (k, n) => (n === 1 ? { "": "result", image: "image", video: "video", faceswap: "face swap" } : { "": "results", image: "images", video: "videos", faceswap: "face swaps" })[k];
   const noMatch = (all) => {
@@ -385,10 +388,16 @@ export function galleryView() {
     const kinds = near && [...new Set(near.hits.map((j) => screenOf(j.kind)))];
     const dropped = { kind: `the ${KINDS[kind]} filter`, model: `the ${modelName(model)} filter`, fav: "the Favourites filter", person: `the ${avatarOf(person)?.name || "avatar"} filter`, q: `the search “${query}”` };
     const hitNoun = near && nounOf(kinds.length === 1 && kinds[0] in KINDS ? kinds[0] : "", near.hits.length);
+    const on = ["kind", "model", "fav", "person", "q"].filter((k) => f[k]).length;
+    const showAll = { label: `Show all ${all.length}`, run: clearAll };
+    // Favourites with none at all: say how to add one (R4 #50)
+    if (fav && on === 1 && !all.some((j) => j.params.favourite)) return emptyState({ icon: I.heart, title: "No favourites yet",
+      text: "Press ⌘L or the heart on any result to keep it here.", actions: [showAll] });
     return emptyState({ icon: I.search,
       title: query ? `No ${what} match “${query}”` : `No ${what}${model ? ` from ${modelName(model)}` : ""}`,
-      text: h("span", {}, why, near && [`Without ${dropped[near.k]} there ${near.hits.length === 1 ? "is" : "are"} `, h("b", {}, `${near.hits.length} ${hitNoun}`), "."]),
-      actions: [near && { label: `Show the ${near.hits.length} ${hitNoun}`, run: () => apply(near.g) }, { label: "Clear filters", run: clearAll, kind: near ? "secondary" : "primary" }].filter(Boolean) });
+      text: h("span", {}, why, on > 1 && near && [`Without ${dropped[near.k]} there ${near.hits.length === 1 ? "is" : "are"} `, h("b", {}, `${near.hits.length} ${hitNoun}`), "."]),
+      // one filter on: one way back, "Show all 29"; several: the nearest hit, then clear them all
+      actions: on > 1 ? [near && { label: `Show the ${near.hits.length} ${hitNoun}`, run: () => apply(near.g) }, { label: "Clear filters", run: clearAll, kind: near ? "secondary" : "primary" }].filter(Boolean) : [showAll] });
   };
   const firstRun = () => emptyState({ icon: I.grid, title: "Your pictures and videos land here",
     text: "Everything you make is saved on this Mac and grouped by day. Search, filters and favourites appear once there is something to sort.",
@@ -483,10 +492,10 @@ export function galleryView() {
     if (act && (k === "c") === e.shiftKey) { e.preventDefault(); act(); }
   };
   document.addEventListener("keydown", keys);
-  const selectBtn = h("button", { type: "button", class: "g-tbtn g-icon g-norm", title: "Select several (or ⌘-click, ⇧-click, drag)", "aria-label": "Select several", html: I.select, onclick: () => setSelecting(true) });
-  const doneTop = h("button", { type: "button", class: "g-tbtn act g-sel-only", onclick: () => setSelecting(false) }, "Done");
+  // words at 1440, the icon with its shortcut in the tooltip at 1280 (R4 #87)
+  const selectBtn = h("button", { type: "button", class: "g-tbtn g-lbl g-norm", title: "Select several (⌘-click, ⇧-click or drag)", "aria-label": "Select several", html: `${I.select}<span>Select</span>`, onclick: () => setSelecting(true) });
   [infoBtn, sizeBtn, searchBox].forEach((x) => x.classList.add("g-norm"));
-  const toolbar = h("div", { class: "g-toolbar" }, seg, favBtn, modelBtn, h("span", { class: "grow" }), selectBtn, infoBtn, sizeBtn, searchBox, doneTop);
+  const toolbar = h("div", { class: "g-toolbar" }, seg, favBtn, modelBtn, h("span", { class: "grow" }), selectBtn, infoBtn, sizeBtn, searchBox); // select mode ends with the bar's one "Done esc" (R4 #46)
   // G1: the title, toolbar and filter tokens stay pinned while the grid scrolls; pinned, the title shrinks and the
   // day line of the day under it ("Today · 24 runs · 33 files") sits beside it
   const now = h("span", { class: "g-now", "aria-hidden": "true" });
