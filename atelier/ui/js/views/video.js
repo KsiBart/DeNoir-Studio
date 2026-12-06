@@ -273,7 +273,7 @@ export function videoView() {
 
   const startImage = (pickImage) => {
     const zone = dropZone({ label: icon("plus"), value: form.image, onChange: pickImage });
-    zone.setAttribute("aria-label", form.image ? "Start image: click to replace" : "Start image: drop an image or click to choose");
+    zone.setAttribute("aria-label", form.image ? "Start from a photo: click to replace" : "Start from a photo: drop one or click to choose");
     zone.setAttribute("role", "button");
     zone.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === zone) { e.preventDefault(); zone.click(); } };
     const examples = h("div", { class: "start-examples" });
@@ -292,7 +292,7 @@ export function videoView() {
             h("button", { type: "button", class: "link-btn", onclick: () => pickImage(null) }, "Remove"))));
     return h("div", { class: "start-slot" }, zone,
       h("div", { class: "start-side" },
-        chooseLine(form.image ? "Drop another image" : "Drop an image", () => zone.click(), ([n]) => pickImage(n)),
+        chooseLine(form.image ? "Drop another" : "Drop", () => zone.click(), ([n]) => pickImage(n)),
         examples));
   };
 
@@ -349,7 +349,7 @@ export function videoView() {
       h("div", { class: "vform", inert: !ready, "aria-disabled": String(!ready) },
         ready && modelPicker("video", Object.assign(form, { onModel: build })),
         h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), !setting("prompt_helper") && chipRows(), promptChips("video", form, SIZES, build, { style: false })),
-        h("div", { class: "field" }, h("label", {}, "Start image", h("span", { class: "opt" }, "optional")), startImage(pickImage)),
+        h("div", { class: "field" }, h("label", {}, "Start from a photo", h("span", { class: "opt" }, "optional")), startImage(pickImage)),
         people,
         h("div", { class: "field clip" }, h("label", {}, "Clip"),
           seg("Shape", shapes.map((r) => [r, r, null, r === "Original" ? "The start image's own shape" : null]), form.ratio, (r) => {

@@ -140,7 +140,7 @@ export function dropZone({ label, accept = "image/*", hint = "", value = null, o
 const galleryFiles = (video) => jobsOf("").filter((j) => (j.state === "done" || j.state === "cancelled") && j.outputs.length)
   .flatMap((j) => j.outputs.map((out, i) => ({ j, i, out }))).filter((x) => video || !isVideo(x.out));
 
-// "Drop a photo, Choose… or Gallery…": the slot's words, the Gallery link only while it has something to give.
+// "Drop, Choose… or Gallery…": the slot's words, the Gallery link only while it has something to give.
 // onPick(names): upload names, one unless `max` > 1.
 export function chooseLine(lead, choose, onPick, opts) {
   const c = h("button", { type: "button", class: "link-btn", onclick: choose }, "Choose…"), g = galleryLink(onPick, opts);
