@@ -2,6 +2,8 @@
 
 import types
 
+import pytest
+
 from test_api import client, real_need  # one app and temporary home for every API test
 
 from atelier import config, models
@@ -104,3 +106,70 @@ def test_the_queue_waits_for_each_clip_of_a_long_video_by_its_own_length(monkeyp
     assert j["state"] == "done" and asked and set(asked) == {12.0}  # 4 clips of 12 s (each repeats a second), never 45 s
     assert engines.clip_seconds(types.SimpleNamespace(kind="video", params={"frames": 121, "fps": 24})) == 5
     assert engines.clip_seconds(types.SimpleNamespace(kind="image", params={"frames": 121})) == 0
+
+
+def test_upscale_runs_tiled_only_where_nothing_else_fits(monkeypatch):
+    seedvr2 = models.BY_ID["seedvr2-7b"]
+    x2, x4 = 2048 * 2048 / 1e6, 4096 * 4096 / 1e6  # a 1024² picture ×2 and ×4
+    mac(monkeypatch, 256)  # the owner's Mac, as before: the full path; ×4 of 1024² (299 GB in full) 8-bit
+    assert memory.low_plan(seedvr2, x2) is None and memory.low_plan(seedvr2, x4) == "q8"
+    mac(monkeypatch, 256, "on")
+    assert memory.low_plan(seedvr2, 1) == "q8" and memory.low_plan(seedvr2, x4) == "q8"
+    mac(monkeypatch, 24)  # 16 GB: 4-bit in one piece up to ~1.5 MP out, tiled above
+    assert memory.low_plan(seedvr2, 1) == "q4" and memory.low_plan(seedvr2, x2) == "tiled"
+    mac(monkeypatch, 16)  # 10.7 GB: always tiled, ×4 included
+    assert memory.low_plan(seedvr2, 1) == memory.low_plan(seedvr2, x4) == "tiled"
+    assert memory.plan_gb(seedvr2, "tiled", x4) * GB <= memory.usable()
+    assert real_need(seedvr2, x2) == 8 * GB  # 9.3, capped at what a quiet 16 GB Mac has
+
+
+def test_dit_tiles_cover_the_latent_with_overlap_and_blend_to_the_untiled_result():
+    pytest.importorskip("mflux")
+    import mlx.core as mx
+
+    from atelier.engines.mlx_upscale import DIT_OVERLAP, DIT_TILE, TiledDiT, ramp, tile_starts
+
+    assert tile_starts(100) == [0] and tile_starts(DIT_TILE) == [0]
+    for size in (130, 256, 300, 512, 592):
+        starts = tile_starts(size)
+        assert starts[0] == 0 and starts[-1] + DIT_TILE == size and all(s % 2 == 0 for s in starts)
+        assert all(DIT_OVERLAP - 2 <= a + DIT_TILE - b < DIT_TILE for a, b in zip(starts, starts[1:]))
+    w = ramp(DIT_TILE, first=False, last=False)
+    assert float(w.min()) > 0 and float(w[DIT_TILE // 2]) == 1 and float(w[0]) == float(w[-1]) < 0.05
+    assert float(ramp(DIT_TILE, first=True, last=True).min()) == 1
+
+    per_latent = lambda txt, vid, timestep: vid[:, :16] * 2 + 1  # noqa: E731  (anything per latent comes out unchanged)
+    vid = mx.random.normal((1, 33, 1, 300, 212))
+    assert float(mx.abs(TiledDiT(per_latent)(None, vid, None) - per_latent(None, vid, None)).max()) < 1e-5
+
+
+def test_the_tiled_upscale_swaps_the_transformer_only_for_its_job_and_never_lowers_the_factor(monkeypatch):
+    pytest.importorskip("mflux")
+    from PIL import Image
+
+    from atelier.engines import mlx_upscale
+
+    seen = []
+
+    class Fake:
+        def __init__(self, **kw):
+            self.transformer, self.tiling_config = "dit", mlx_upscale.TilingConfig()
+
+        def generate_image(self, seed, image_path, resolution):
+            seen.append((type(self.transformer).__name__, self.tiling_config, resolution.value))
+            return types.SimpleNamespace(image=Image.new("RGB", (8, 8)))
+
+    monkeypatch.setattr(mlx_upscale, "SeedVR2", Fake)
+    monkeypatch.setattr(mlx_upscale, "cap_mlx", lambda: GB)  # 1 GB free: the one-piece paths would lower the factor
+    monkeypatch.setattr(mlx_upscale, "release_mlx", lambda: None)
+    Image.new("RGB", (2000, 1500)).save(config.UPLOADS / "tile.png")  # 12 MP out: 60 GB at GB_PER_MP
+    engine, model = mlx_upscale.Engine(), models.BY_ID["seedvr2-7b"]
+    for plan in ("tiled", "q4"):
+        monkeypatch.setattr(mlx_upscale, "low_plan", lambda *_, plan=plan: plan)
+        job = types.SimpleNamespace(id="tile" + plan, params={"image": "tile.png", "scale": 2}, outputs=[])
+        try:
+            engine.run(job, model, lambda f, s="": None)
+        except RuntimeError as e:
+            seen.append(str(e)[:20])
+    assert seen[0] == ("TiledDiT", mlx_upscale.TILED_VAE, 2.0) and engine._model.transformer == "dit"
+    assert seen[1] == "Not enough free memo"  # 4-bit in one piece: as before

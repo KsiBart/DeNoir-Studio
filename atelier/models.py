@@ -118,9 +118,10 @@ CATALOG: list[Model] = [
         peak_gb=46,  # up to a 1 MP output; 2026-12-05 footprints: weights and work 24 GB + the MLX cache it may keep
         gb_per_mp=16,  # cache per output MP: less slows it (4.2 MP: 14 s with 67 GB, 27 s with 16); uncapped it took 74-114 GB at any size
         # low-memory mode, 2026-12-06: 8-bit / 4-bit with a 1 GB cache, ×2 to 1 MP: 16.9 / 12.9 GB, 12.3 / 12.4 s (bf16
-        # 24.6 GB, 12.0 s); 54.6 / 35.4 dB from bf16, no visible change. Per MP: the engine's GB_PER_MP of working memory
-        low_plans=(("q8", 17, 5), ("q4", 13, 5)),
-        seconds={"full": 12, "q8": 12, "q4": 12},
+        # 24.6 GB, 12.0 s); 54.6 / 35.4 dB from bf16, no visible change. Per MP: the engine's GB_PER_MP of working memory.
+        # tiled (2026-12-07, 16 GB Macs): 4-bit DiT and VAE on tiles, 8.0 / 8.3 / 9.6 GB at 1 / 4.2 / 16.8 MP out
+        low_plans=(("q8", 17, 5), ("q4", 13, 5), ("tiled", 9, 0.1)),
+        seconds={"full": 12, "q8": 12, "q4": 12, "tiled": 13},
         ignore=("*fp8*", "*3b*", "*sharp*", "README.md", ".gitattributes"),
         license_url="https://huggingface.co/ByteDance-Seed/SeedVR2-7B",
     ),

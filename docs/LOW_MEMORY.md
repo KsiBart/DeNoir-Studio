@@ -21,6 +21,9 @@ study the same day). Code: `engines/stream.py`, `engines/memory.py` (`low_plan`,
   low-memory job).
 - Results are the same pictures and clips: streamed weights give the full-precision result (video frames
   bit-identical, images 44 dB because of the tiled decode); 8-bit gives the same picture with tiny differences.
+- **Upscale on 16 and 24 GB** ([URGENT] for the owner's review, 2026-12-07): ×2 and ×4 now give the size asked for
+  (badge *Upscaled ×2*, not ×1.43 on 16 GB or ×1.75 on 24 GB), through the `tiled` plan, slower (about 1.5× the full
+  path's time on the same Mac; ×4 of a 1024² picture ~4 min on the M5 Ultra). No new text in the UI.
 - **The memory reserve on small Macs** (main function, [URGENT] for the owner's review): `RESERVE` was
   max(16 GB, 10 % of RAM), which left a 24 GB Mac 8 GB for any job. It is now also at most a quarter of the RAM
   (24 GB Mac: 6 GB kept for macOS, 18 GB for jobs; 16 GB Mac: 4 GB). 64 GB and up: unchanged. Below 64 GB the
@@ -43,11 +46,15 @@ the first that fits the Mac wins, else the smallest):
 
 Plus a tiled VAE decode for images (the 1 MP decode took ~7 GB more in one piece) and a 1 GB MLX cache.
 
+4. **Tiled** (SeedVR2 only, `mlx_upscale.TiledDiT`): the DiT runs on overlapping tiles of the latent, each the
+   size of a 1 MP output (128 latents, 32 shared with each neighbour, blended with a ramp), and the VAE on 256 px
+   tiles instead of 512. The peak then barely grows with the picture ("SeedVR2 on 16 GB" below).
+
 | Model | Plans (best first) | Picked on 24 GB | 16 GB |
 |---|---|---|---|
 | Qwen-Image 2.1, Turbo | `q8` (text encoder streamed, transformer 8-bit) · `stream` (both streamed, bf16) | q8; edits stream | stream |
 | LTX-2.5 | `mlx-q8` (since 2026-12-07, [MLX_VIDEO.md](MLX_VIDEO.md): MLX text encoder, 8-bit transformer streamed from files prepared on first use, MLX decode; 7 GB at 5 s + 0.6 GB/s) · `stream` (torch: text encoder, connectors, transformer streamed; only where MLX can't start) | mlx-q8 (15–16.7 GB; one clip up to 15 s, a longer video joins clips of up to 13 s) | mlx-q8 (9.9–10.9 GB at 5 s; one clip up to 11 s, a longer video joins 5 s clips, later clips 11 GB) |
-| SeedVR2 7B | `q8` · `q4` (8- / 4-bit, 1 GB cache) | q4 | q4 (13 GB: over the 10.7 GB working set) |
+| SeedVR2 7B | `q8` · `q4` (8- / 4-bit, 1 GB cache) · `tiled` (since 2026-12-07: 4-bit, DiT and VAE on tiles) | q4 up to ~1.5 MP out, tiled above (×2 / ×4 of a 1 MP picture) | tiled (8.0–9.6 GB: ×2 and ×4 at the asked factor) |
 | BiRefNet, FaceFusion | none needed (10 GB and 4 GB peaks fit 24 GB) | full | full (BiRefNet at the edge) |
 
 ## Measurements
@@ -133,6 +140,7 @@ the page cache (RAM speed), the next block read ahead on a thread.
 | LTX-2.5 Best, 5 s 1280×704 | 24 GB | stream | 18.2 (19.2 before the MPS cache was emptied at the end of each stage) | 75.9 |
 | LTX-2.5 Fast image to video, 2 s | 24 GB | stream | 15.9 | 49.1 |
 | SeedVR2 ×2 of a 1024² picture | 24 GB | q4 (the factor lowered to 1.75 to fit) | 13.6 | 31.7 |
+| SeedVR2 ×2 of a 1024² picture (since 2026-12-07) | 24 GB / 16 GB | tiled, ×2 as asked | 8.3 | 75 / 68 |
 
 All outputs checked by eye (`docs/low-memory/app-checks.jpg`): the same fox, lighthouse and sign in every image
 mode, the edit made it snowy, the clips follow the prompt.
@@ -145,6 +153,58 @@ mode, the edit made it snowy, the clips follow the prompt.
 | Full, 1 GB cache | 24.6 | 12.0 | identical |
 | **q8 plan** (1 GB cache) | **16.9** | 12.3 | 54.6 dB, no visible change |
 | **q4 plan** | **12.9** | 12.4 | 35.4 dB, no visible change |
+
+### SeedVR2 on 16 GB (2026-12-07)
+
+The q4 plan did not fit a 16 GB Mac (10.7 GB for a job): the engine lowered ×2 of a 1024² picture to ×1.43 and still
+peaked at 12.2 GB. Per-stage log (`scripts/upscale_check.py`, footprint / MLX's own peak, q4 at the full ×2, 2048²
+out): VAE encode 6.1 / 7.2 GB (512 px tiles, before the DiT weights load), DiT 8.8 / 8.9 (4.3 GB of 4-bit weights,
+the rest activations, growing with the picture), **VAE decode 12.2 / 14.9: the peak**, colour correction 7.0 (CPU).
+A VAE tile's working memory is large and not proportional to its size (decode 128 / 256 / 512 px tiles: 3.0 / 5.1 /
+10.1 GB, encode 2.1 / 4.5 / 7.0), so smaller VAE tiles alone cut ~4 GB; at ×4 the DiT's activations (65 k tokens)
+would then dominate, hence DiT tiles too. Freeing the text embeddings would gain nothing (precomputed, 0.6 MB);
+streaming the 4.3 GB of 4-bit weights was not needed.
+
+The `tiled` plan, simulated Macs (`memory.usable` and the MLX limit at 2/3 of the RAM), same input and seed, M5 Ultra.
+Peak = process footprint (MLX's own peak in brackets). Inputs: the app's samples *Lighthouse at dusk* (1024²) and
+*Hiker* (896×1184), fictional.
+
+| Job | Mac | Before (q4) | Tiled: peak GB | Seconds | Full path on this Mac (1 GB cache): peak, s |
+|---|---|---|---|---|---|
+| ×2 of 512² (1 MP out) | 16 GB | 12.9 (over) | 8.05 (10.4) | 12.8 | — (12.0 s in the table above) |
+| ×2 of 1024² → 2048² | 16 GB | ×1.43 only, 12.2 (14.9), 25 s | 8.33 (10.4) | 67.6 | 24.5, 43.0 |
+| ×2 of 1024² | 24 GB | ×1.75, 13.6, 32 s | 8.28 (10.4) | 75.4 | |
+| ×4 of 1024² → 4096² | 16 GB | (×1.43) | 9.60 (10.65) | 248.5 | 30.5, 184.1 |
+| ×4 of 1024² | 24 GB | | 9.24 (10.65) | 290.9 | |
+| ×2 of 896×1184 → 1792×2368 | 16 GB | | 8.35 (10.4) | 57.1 | 24.0, 46.2 |
+| ×2 of 896×1184 | 24 GB | | 8.27 (10.4) | 70.1 | |
+| ×4 of 896×1184 → 3088×4080 (×3.46: long side 4096) | 16 GB | | 8.66 (10.6) | 177.8 | 25.3, 148.6 |
+| ×4 of 896×1184 | 24 GB | | 8.66 (10.6) | 216.8 | |
+
+Time per stage at ×4 of 1024² (16 GB): encode 74 s, DiT 27 s (25 tiles), decode 137 s, colour 11 s; the smaller VAE
+tiles cost most of the extra time (full path: 51 / 28 / 93 / 12 s). 16 and 24 GB give the same picture (∞ dB); the
+24 GB runs were slower only by run-to-run noise. On a base M-series chip expect 6–8× these times (×4: ~30 min).
+
+Quality against the full path (bf16, same input and seed; `scripts/upscale_compare.py`, sheet
+`docs/low-memory/seedvr2-tiled.jpg`: whole picture, 100 % crop on the most detailed spot where four DiT tiles meet,
+difference ×8):
+
+| Pair | PSNR dB | SSIM | Mean error in tile overlaps / elsewhere |
+|---|---|---|---|
+| ×2 1024², 4-bit in one piece (q4, for scale) | 28.7 | 0.850 | 5.3 / 5.5 |
+| ×2 1024², tiled | 26.7 | 0.767 | 6.7 / 7.7 |
+| ×2 896×1184, tiled | 31.0 | 0.886 | 4.3 / 2.8 (the hat and face lie in the overlaps) |
+| ×4 1024², tiled | 26.1 | 0.718 | 7.2 / 7.7 |
+| ×4 896×1184, tiled | 31.9 | 0.876 | 3.6 / 3.0 |
+
+By eye: no seams; the difference maps follow texture (stone, waves, knit, beard), with no tile grid, like the q4
+row's. The low PSNR is the generated fine detail differing grain by grain (4-bit alone is 28.7 dB at this size; the
+35.4 dB above was at 1 MP), not a different picture: same lighthouse, same hiker, same detail level.
+
+**Verdict.** ×2 and ×4 fit a 16 GB Mac at the asked factor (peak 8.0–9.6 GB footprint, MLX's own peak 10.4–10.65 of
+the 10.7 GB working set: at the edge at ×4, under it), about 1.5× the full path's time on this Mac; no cap needed.
+The owner's Mac is unchanged (Auto: the full path, and 8-bit for ×4 of 1024² as before); 24 GB takes the tiled plan
+where q4 in one piece does not fit (above ~1.5 MP out) instead of lowering the factor.
 
 ### Not changed
 
