@@ -346,7 +346,8 @@ class Queue:
         self._using[job.id] = name
         # shortcut: a loaded engine swapping models (Turbo, edit) frees its copy first, so it is not checked. FaceFusion is a
         # subprocess that holds nothing between runs: checked every time
-        size = engines.output_megapixels(work), engines.clip_seconds(work), bool(work.params.get("tail"))  # a long video's clip: its own length, never the whole; later clips carry a tail
+        size = (engines.output_megapixels(work), engines.clip_seconds(work), bool(work.params.get("tail")),  # a long video's clip: its own length, never the whole; later clips carry a tail
+                engines.output_megapixels(work, least=True))
         if memory.over_own_cap(memory.need(BY_ID[work.model], *size)) and engines.unload_idle(name, self._busy_engines(job)):
             progress(0, "Freeing memory")  # even when this engine is loaded: it may be about to load another model
             crashlog.log.info("job %s: unloaded idle models to stay under half the Mac's memory", job.id)
@@ -365,11 +366,11 @@ class Queue:
             engine = engines.get(name, busy=self._busy_engines(job))
             return engines.on_own_thread(name, engine.run, work, BY_ID[work.model], progress)
 
-    def _wait_for_memory(self, job: Job, name: str, progress, model=None, megapixels: float = 0, seconds: float = 0, later: bool = False) -> None:
+    def _wait_for_memory(self, job: Job, name: str, progress, model=None, megapixels: float = 0, seconds: float = 0, later: bool = False, least_mp: float = 0) -> None:
         """Before a model loads: if its peak does not fit in the memory macOS can hand out, free this copy's idle
         models, then wait (Cancel works) until it fits, or fail after MEMORY_WAIT. Runs on the worker thread."""
         model = model or BY_ID[job.model]
-        need, freed = memory.need(model, megapixels, seconds, later), False
+        need, freed = memory.need(model, megapixels, seconds, later, least_mp), False
         deadline = time.monotonic() + MEMORY_WAIT
         while text := memory.shortfall(need):
             if not freed and (freed := engines.unload_idle(name, self._busy_engines(job))):

@@ -96,7 +96,7 @@ def test_the_queue_waits_for_each_clip_of_a_long_video_by_its_own_length(monkeyp
     from atelier import engines, jobs
 
     asked = []
-    monkeypatch.setattr(jobs.memory, "need", lambda model, mp=0, seconds=0, later=False: asked.append(round(seconds, 2)) or 0)
+    monkeypatch.setattr(jobs.memory, "need", lambda model, mp=0, seconds=0, later=False, least_mp=0: asked.append(round(seconds, 2)) or 0)
     engines._loaded.pop("ltx_video", None)  # not loaded: each first run checks before it loads
     FakeEngine.run = long_clip_engine([])
     try:
@@ -108,19 +108,32 @@ def test_the_queue_waits_for_each_clip_of_a_long_video_by_its_own_length(monkeyp
     assert engines.clip_seconds(types.SimpleNamespace(kind="image", params={"frames": 121})) == 0
 
 
-def test_upscale_runs_tiled_only_where_nothing_else_fits(monkeypatch):
+def test_upscale_runs_tiled_only_where_4_bit_would_lower_the_factor_below_2(monkeypatch):
     seedvr2 = models.BY_ID["seedvr2-7b"]
-    x2, x4 = 2048 * 2048 / 1e6, 4096 * 4096 / 1e6  # a 1024² picture ×2 and ×4
-    mac(monkeypatch, 256)  # the owner's Mac, as before: the full path; ×4 of 1024² (299 GB in full) 8-bit
-    assert memory.low_plan(seedvr2, x2) is None and memory.low_plan(seedvr2, x4) == "q8"
+    x2, x4 = 2048 * 2048 / 1e6, 4096 * 4096 / 1e6  # a 1024² picture ×2 and ×4; ×2 is the least worth lowering to
+    plans = {  # RAM GB: (×2, ×4). q4 lowered: the engine lowers ×4 to its free memory (64 GB: ×2.8), as on main
+        16: ("tiled", "tiled"), 24: ("tiled", "tiled"), 32: ("tiled", "tiled"), 36: ("tiled", "tiled"),
+        48: ("q8", "q4"), 64: ("q8", "q4"), 96: ("q8", "q4"), 256: (None, "q8")}
+    for ram, (two, four) in plans.items():
+        mac(monkeypatch, ram)
+        assert (memory.low_plan(seedvr2, x2, least_mp=x2), memory.low_plan(seedvr2, x4, least_mp=x2)) == (two, four), ram
+    mac(monkeypatch, 96)
+    assert memory.low_plan(seedvr2, x4) == "tiled"  # without least_mp: nothing but tiles fits ×4 itself
     mac(monkeypatch, 256, "on")
-    assert memory.low_plan(seedvr2, 1) == "q8" and memory.low_plan(seedvr2, x4) == "q8"
-    mac(monkeypatch, 24)  # 16 GB: 4-bit in one piece up to ~1.5 MP out, tiled above
-    assert memory.low_plan(seedvr2, 1) == "q4" and memory.low_plan(seedvr2, x2) == "tiled"
-    mac(monkeypatch, 16)  # 10.7 GB: always tiled, ×4 included
-    assert memory.low_plan(seedvr2, 1) == memory.low_plan(seedvr2, x4) == "tiled"
+    assert memory.low_plan(seedvr2, 1, least_mp=1) == "q8" and memory.low_plan(seedvr2, x4, least_mp=x2) == "q8"
+    mac(monkeypatch, 16)  # 10.7 GB for a job: tiled even for 1 MP out, and its ×4 fits
+    assert memory.low_plan(seedvr2, 1, least_mp=1) == "tiled"
     assert memory.plan_gb(seedvr2, "tiled", x4) * GB <= memory.usable()
-    assert real_need(seedvr2, x2) == 8 * GB  # 9.3, capped at what a quiet 16 GB Mac has
+    assert real_need(seedvr2, x2, least_mp=x2) == 8 * GB  # 9.3, capped at what a quiet 16 GB Mac has
+    mac(monkeypatch, 64)  # the queue waits for what the engine runs: q4 (capped at 16 GB), not tiled's 11
+    assert real_need(seedvr2, x4, least_mp=x2) == 16 * GB and real_need(seedvr2, x4) == 11 * GB
+
+
+def test_the_tiled_time_estimate_grows_with_the_output(monkeypatch):
+    monkeypatch.setitem(config.TIER, "gpu_cores", 64)  # the reference Mac's
+    seedvr2 = models.BY_ID["seedvr2-7b"]
+    assert [models.estimate(seedvr2, "tiled", mp) for mp in (0, 1, 4.2, 16.8, 30)] == [13, 13, 68, 248, 437]
+    assert models.estimate(seedvr2, "q4", 16.8) == 12  # one figure: as before
 
 
 def test_dit_tiles_cover_the_latent_with_overlap_and_blend_to_the_untiled_result():
@@ -143,33 +156,98 @@ def test_dit_tiles_cover_the_latent_with_overlap_and_blend_to_the_untiled_result
     assert float(mx.abs(TiledDiT(per_latent)(None, vid, None) - per_latent(None, vid, None)).max()) < 1e-5
 
 
-def test_the_tiled_upscale_swaps_the_transformer_only_for_its_job_and_never_lowers_the_factor(monkeypatch):
+def test_vae_tile_count_matches_mflux_tiler():
     pytest.importorskip("mflux")
+    import mlx.core as mx
+    from mflux.models.common.vae.vae_tiler import VAETiler
+
+    from atelier.engines.mlx_upscale import TILED_VAE, vae_tiles
+
+    for h, w in ((256, 256), (272, 512), (1024, 1792), (1200, 2368)):
+        calls = []
+        enc = lambda t: calls.append(1) or mx.zeros((1, 16, 1, t.shape[-2] // 8, t.shape[-1] // 8))  # noqa: E731
+        VAETiler.encode_image_tiled(image=mx.zeros((1, 3, h, w)), encode_fn=enc, latent_channels=16,
+                                    tile_size=(TILED_VAE.vae_encode_tile_size,) * 2, tile_overlap=(TILED_VAE.vae_encode_tile_overlap,) * 2)
+        encoded = len(calls)
+        dec = lambda t: calls.append(1) or mx.zeros((1, 3, 1, t.shape[-2] * 8, t.shape[-1] * 8))  # noqa: E731
+        VAETiler.decode_image_tiled(latent=mx.zeros((1, 16, 1, h // 8, w // 8)), decode_fn=dec,
+                                    tile_size=(TILED_VAE.vae_decode_tile_size,) * 2, tile_overlap=(TILED_VAE.vae_decode_overlap * 8,) * 2)
+        assert encoded == len(calls) - encoded == vae_tiles(h) * vae_tiles(w), (h, w)
+
+    from mflux.models.seedvr2.variants.upscale.seedvr2_util import SeedVR2Util
+    from mflux.utils.scale_factor import ScaleFactor
+    from PIL import Image
+
+    from atelier.engines.mlx_upscale import padded
+
+    for w, h, f in ((300, 200, 2.0), (333, 517, 3.46), (517, 333, 4.0)):  # the size the engine counts tiles of
+        Image.new("RGB", (w, h)).save(config.UPLOADS / "pad.png")
+        scale = ScaleFactor(f).get_scaled_value(min(w, h)) / min(w, h)
+        assert SeedVR2Util.preprocess_image(config.UPLOADS / "pad.png", ScaleFactor(f))[0].shape[-2:] == (padded(h, scale), padded(w, scale))
+
+
+def test_the_tiled_upscale_swaps_the_model_only_for_its_job_reports_each_tile_and_never_lowers_the_factor(monkeypatch):
+    pytest.importorskip("mflux")
+    import mlx.core as mx
     from PIL import Image
 
     from atelier.engines import mlx_upscale
+    from atelier.jobs import Cancelled
 
-    seen = []
+    seen, own_tiling, fail = [], mlx_upscale.TilingConfig(vae_decode_tile_size=384), []
+
+    class Vae:
+        def encode(self, x):
+            return "encoded"
+
+        def decode(self, x):
+            return "decoded"
 
     class Fake:
         def __init__(self, **kw):
-            self.transformer, self.tiling_config = "dit", mlx_upscale.TilingConfig()
+            self.transformer, self.tiling_config, self.vae = (lambda txt, vid, timestep: vid), own_tiling, Vae()
 
         def generate_image(self, seed, image_path, resolution):
             seen.append((type(self.transformer).__name__, self.tiling_config, resolution.value))
+            if type(self.transformer).__name__ == "TiledDiT":  # one call of each, as mflux's tiler and loop would
+                self.vae.encode(None), self.transformer(None, mx.zeros((1, 1, 1, 300, 300)), None), self.vae.decode(None)
+            if fail:
+                raise fail[0]
             return types.SimpleNamespace(image=Image.new("RGB", (8, 8)))
 
     monkeypatch.setattr(mlx_upscale, "SeedVR2", Fake)
     monkeypatch.setattr(mlx_upscale, "cap_mlx", lambda: GB)  # 1 GB free: the one-piece paths would lower the factor
     monkeypatch.setattr(mlx_upscale, "release_mlx", lambda: None)
     Image.new("RGB", (2000, 1500)).save(config.UPLOADS / "tile.png")  # 12 MP out: 60 GB at GB_PER_MP
-    engine, model = mlx_upscale.Engine(), models.BY_ID["seedvr2-7b"]
-    for plan in ("tiled", "q4"):
-        monkeypatch.setattr(mlx_upscale, "low_plan", lambda *_, plan=plan: plan)
+    engine, model, stages = mlx_upscale.Engine(), models.BY_ID["seedvr2-7b"], []
+    progress = lambda f, s="": stages.append((round(f, 3), s))  # noqa: E731
+
+    def run(plan):
+        monkeypatch.setattr(mlx_upscale, "low_plan", lambda *_, **__: plan)
         job = types.SimpleNamespace(id="tile" + plan, params={"image": "tile.png", "scale": 2}, outputs=[])
         try:
-            engine.run(job, model, lambda f, s="": None)
-        except RuntimeError as e:
-            seen.append(str(e)[:20])
-    assert seen[0] == ("TiledDiT", mlx_upscale.TILED_VAE, 2.0) and engine._model.transformer == "dit"
-    assert seen[1] == "Not enough free memo"  # 4-bit in one piece: as before
+            engine.run(job, model, progress)
+        except (RuntimeError, Cancelled) as e:
+            seen.append(str(e)[:20] or type(e).__name__)
+
+    run("tiled")
+    assert seen[0] == ("TiledDiT", mlx_upscale.TILED_VAE, 2.0)
+    m = engine._model
+    assert m.tiling_config is own_tiling and not isinstance(m.transformer, mlx_upscale.TiledDiT)  # the model's own again
+    assert m.vae.encode(None) == "encoded" and "encode" not in vars(m.vae) and "decode" not in vars(m.vae)
+    n = mlx_upscale.vae_tiles(2992) * mlx_upscale.vae_tiles(4000)  # 2000×1500 ×2: 3988×2992, padded to 16
+    assert ((0.3, f"Encoding the picture · tile 1 of {n}") in stages and (0.51, "Upscaling · tile 1 of 9") in stages
+            and (0.59, f"Decoding the picture · tile 1 of {n}") in stages)
+    run("q4")
+    assert seen[-1] == "Not enough free memo"  # 4-bit in one piece: as before
+
+    for error in (RuntimeError("out of memory"), Cancelled()):  # a failed or cancelled job puts the model back too
+        fail[:] = [error]
+        run("tiled")
+        assert m.tiling_config is own_tiling and not isinstance(m.transformer, mlx_upscale.TiledDiT) and not vars(m.vae)
+    def progress(f, s=""):  # Cancel asked: the queue's progress raises at the next tile
+        if "tile" in s:
+            raise Cancelled()
+    fail[:] = []
+    run("tiled")  # Cancel at the first tile: progress raises, the model is restored
+    assert seen[-1] == "Cancelled" and m.tiling_config is own_tiling and not vars(m.vae)

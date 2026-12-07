@@ -74,11 +74,12 @@ def clip_seconds(work) -> float:
         return 0.0
 
 
-def output_megapixels(work) -> float:
+def output_megapixels(work, least: bool = False) -> float:
     """The output size in megapixels of an upscale or a text-to-image job, which their memory need grows with
-    (memory.need); 0 for other jobs (an edit or extend works at ~1 MP)."""
+    (memory.need); 0 for other jobs (an edit or extend works at ~1 MP). least: an upscale's output at ×2 at most
+    (memory.low_plan least_mp), 0 for other jobs."""
     p = work.params
-    if work.kind == "image" and not (p.get("edit_image") or p.get("extend")):
+    if work.kind == "image" and not (p.get("edit_image") or p.get("extend")) and not least:
         try:
             return float(p.get("width", 1024)) * float(p.get("height", 1024)) / 1e6
         except (TypeError, ValueError):  # the engine reports a bad size; the memory guard must not fail the job
@@ -92,7 +93,8 @@ def output_megapixels(work) -> float:
             w, h = im.size
     except OSError:  # unreadable: the engine reports that; the memory guard must not fail the job
         return 0.0
-    return w * h * upscale_factor(w, h, work.params.get("scale", 2)) ** 2 / 1e6
+    f = upscale_factor(w, h, work.params.get("scale", 2))
+    return w * h * (min(2.0, f) if least else f) ** 2 / 1e6
 
 
 class Engine(Protocol):

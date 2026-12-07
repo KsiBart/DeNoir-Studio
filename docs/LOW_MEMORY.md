@@ -21,9 +21,13 @@ study the same day). Code: `engines/stream.py`, `engines/memory.py` (`low_plan`,
   low-memory job).
 - Results are the same pictures and clips: streamed weights give the full-precision result (video frames
   bit-identical, images 44 dB because of the tiled decode); 8-bit gives the same picture with tiny differences.
-- **Upscale on 16 and 24 GB** ([URGENT] for the owner's review, 2026-12-07): ×2 and ×4 now give the size asked for
-  (badge *Upscaled ×2*, not ×1.43 on 16 GB or ×1.75 on 24 GB), through the `tiled` plan, slower (about 1.5× the full
-  path's time on the same Mac; ×4 of a 1024² picture ~4 min on the M5 Ultra). No new text in the UI.
+- **Upscale on 16–36 GB Macs** ([URGENT] for the owner's review, 2026-12-07): ×2 and ×4 of a 1024² picture now
+  give the size asked for (badge *Upscaled ×2*, not ×1.43 on 16 GB or ×1.75 on 24 GB), through the `tiled` plan,
+  slower (about 1.5× the full path's time on the same Mac; ×4 of a 1024² picture ~4 min on the M5 Ultra). The
+  progress line counts tiles ("Encoding the picture · tile 12 of 441", "Upscaling · tile 3 of 25", "Decoding the
+  picture · tile 200 of 441") and Cancel stops within a tile (under a second). 48 GB and up: unchanged from main
+  for these pictures (64 GB: ×4 still lowered to about ×2.8, fast); there only ×2 of a picture too big for 4-bit at
+  ×2 goes tiled (table below).
 - **The memory reserve on small Macs** (main function, [URGENT] for the owner's review): `RESERVE` was
   max(16 GB, 10 % of RAM), which left a 24 GB Mac 8 GB for any job. It is now also at most a quarter of the RAM
   (24 GB Mac: 6 GB kept for macOS, 18 GB for jobs; 16 GB Mac: 4 GB). 64 GB and up: unchanged. Below 64 GB the
@@ -54,7 +58,7 @@ Plus a tiled VAE decode for images (the 1 MP decode took ~7 GB more in one piece
 |---|---|---|---|
 | Qwen-Image 2.1, Turbo | `q8` (text encoder streamed, transformer 8-bit) · `stream` (both streamed, bf16) | q8; edits stream | stream |
 | LTX-2.5 | `mlx-q8` (since 2026-12-07, [MLX_VIDEO.md](MLX_VIDEO.md): MLX text encoder, 8-bit transformer streamed from files prepared on first use, MLX decode; 7 GB at 5 s + 0.6 GB/s) · `stream` (torch: text encoder, connectors, transformer streamed; only where MLX can't start) | mlx-q8 (15–16.7 GB; one clip up to 15 s, a longer video joins clips of up to 13 s) | mlx-q8 (9.9–10.9 GB at 5 s; one clip up to 11 s, a longer video joins 5 s clips, later clips 11 GB) |
-| SeedVR2 7B | `q8` · `q4` (8- / 4-bit, 1 GB cache) · `tiled` (since 2026-12-07: 4-bit, DiT and VAE on tiles) | q4 up to ~1.5 MP out, tiled above (×2 / ×4 of a 1 MP picture) | tiled (8.0–9.6 GB: ×2 and ×4 at the asked factor) |
+| SeedVR2 7B | `q8` · `q4` (8- / 4-bit, 1 GB cache) · `tiled` (since 2026-12-07: 4-bit, DiT and VAE on tiles; only where q4 would lower the factor below ×2) | q4 up to ~1.5 MP out, tiled above (×2 / ×4 of a 1 MP picture) | tiled (8.0–9.6 GB: ×2 and ×4 at the asked factor) |
 | BiRefNet, FaceFusion | none needed (10 GB and 4 GB peaks fit 24 GB) | full | full (BiRefNet at the edge) |
 
 ## Measurements
@@ -203,8 +207,47 @@ row's. The low PSNR is the generated fine detail differing grain by grain (4-bit
 
 **Verdict.** ×2 and ×4 fit a 16 GB Mac at the asked factor (peak 8.0–9.6 GB footprint, MLX's own peak 10.4–10.65 of
 the 10.7 GB working set: at the edge at ×4, under it), about 1.5× the full path's time on this Mac; no cap needed.
-The owner's Mac is unchanged (Auto: the full path, and 8-bit for ×4 of 1024² as before); 24 GB takes the tiled plan
-where q4 in one piece does not fit (above ~1.5 MP out) instead of lowering the factor.
+The owner's Mac is unchanged (Auto: the full path, and 8-bit for ×4 of 1024² as before).
+
+**Reach (owner's decision, 2026-12-07).** Tiles are slow, so `tiled` runs only where 4-bit in one piece, its factor
+lowered to the memory, would give less than ×2 (`memory.low_plan` `least_mp`: q4 does not fit the output at ×2),
+and where nothing else fits. Where q4 lowered still gives ×2 or more, the job runs q4 lowered as on main (fast,
+smaller than asked). Auto, a 1024² picture (the plan's own estimate of the lowered factor: (working set − 8 GB) /
+5 GB per MP; the engine lowers by the memory actually free, e.g. ×1.43 measured on 16 GB, ×1.75 on 24):
+
+| Mac RAM | Working set for a job | ×2 → 2048² | ×4 → 4096² | Change vs main |
+|---|---|---|---|---|
+| 16 GB | 10.7 GB | tiled | tiled | **yes**: ×2 / ×4 as asked (main: q4 lowered to ~×1.4) |
+| 18 GB | 12 GB | tiled | tiled | **yes** (main: q4 lowered, below ×2) |
+| 24 GB | 16 GB | tiled | tiled | **yes** (main: ×1.75) |
+| 32 GB | 21.3 GB | tiled | tiled | **yes** (main: q4 lowered to ~×1.6) |
+| 36 GB | 24 GB | tiled | tiled | **yes** (main: q4 lowered to ~×1.75) |
+| 48 GB | 36 GB | q8 | q4 lowered (~×2.3+) | no |
+| 64 GB | 48 GB | q8 | q4 lowered (~×2.8) | no |
+| 96 GB | 72 GB | q8 | q4 lowered (~×3.5) | no |
+| 128 GB | 96 GB | q8 | q8 | no |
+| 192 / 256 GB | 144 / 192 GB | full | q8 | no |
+
+Bigger pictures move the line: on 48–96 GB a ×2 whose output is above (working set − 8) / 5 MP (48 GB: 5.6 MP,
+64 GB: 8 MP, 96 GB: 12.8 MP; e.g. ×2 of a 2000×1500 photo, 12 MP out, on 64 GB) now runs tiled at ×2 where main
+lowered it below ×2. Pinned in `tests/test_low_memory.py` (16 / 24 / 32 / 36 / 48 / 64 / 96 / 256 GB).
+
+**Progress and Cancel.** For a tiled job the engine wraps the VAE's `encode` / `decode` (mflux's tiler calls them
+once per 256 px tile; `vae_tiles` mirrors its loop, pinned against it in a test) and passes a ticker into
+`TiledDiT`: before every tile the job reports "Encoding the picture · tile i of n", "Upscaling · tile i of n" or
+"Decoding the picture · tile i of n" with a share of the job (encode 0.30–0.51, DiT 0.51–0.59, decode 0.59–0.97,
+from the measured stage times), and the queue's progress raises `Cancelled` there. The colour correction after
+the decode (~11 s at ×4) reports nothing. Afterwards (done, failed or cancelled) the model gets its own transformer,
+`tiling_config` and VAE methods back. First-run time estimate (`models.estimate`): tiled is interpolated between
+the measured 12.8 s at 1 MP, 68 s at 4.2 MP and 248 s at 16.8 MP out (M5 Ultra), not a flat 13 s.
+
+Checked on the GPU (2026-12-07, `upscale_check.py --cancel-after 20`, ×4 of the 1024² *Lighthouse at dusk* on a
+simulated 16 GB Mac): 519 tile ticks (441 encode, 25 DiT, then decode) with rising progress 0.30 → 0.51 → 0.59 →
+…; Cancel asked 20 s into the decode (at decode tile 53 of 441) stopped the job **0.22 s** later; the model then had
+its own `SeedVR2Transformer`, its own 512 px `tiling_config` and no VAE wrappers left. Peak 8.49 GB (MLX 10.65). The
+longest wait between two tile ticks was 17 s (Cancel can take that long there; the place in the run was not logged,
+most likely the first DiT tile). Encode took 92 s and the DiT 53 s here against 74 / 27 in the table above, probably because this run
+read the weights cold from the USB drive.
 
 ### Not changed
 

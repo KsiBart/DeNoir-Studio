@@ -5,6 +5,8 @@ its RAM), as the low-memory app checks did. Not part of the app.
   upscale_check.py NAME --image start-4.jpg --size 1024x1024 --scale 2 --budget 16|24 [--mode auto|on|off] [--seed 7]
   upscale_check.py NAME ... --force PLAN      run PLAN (full, q8, q4, tiled) at the asked factor, no lowering
   upscale_check.py NAME ... --force full --ref  the owner's full path with a 1 GB cache: the quality reference
+  upscale_check.py NAME ... --cancel-after 20   Cancel 20 s into the VAE decode (as the queue does: the next
+                                                progress call raises); reports the time to stop and the model's state
 
 The input is an app sample (atelier/ui/assets/samples, fictional) cropped to the aspect and resized to --size.
 Peak = the process's physical footprint sampled every 0.1 s, kept per stage (load, encode, DiT, decode, colour, save),
@@ -33,6 +35,7 @@ p.add_argument("--force", default="", help="run this plan at the asked factor (d
 p.add_argument("--keep-factor", action="store_true", help="with --force: lower the factor as the engine does")
 p.add_argument("--ref", action="store_true", help="the full path with a 1 GB cache (same picture, docs/LOW_MEMORY.md)")
 p.add_argument("--seed", type=int, default=7)
+p.add_argument("--cancel-after", type=float, default=0, help="seconds into the decode to cancel at (0: never)")
 p.add_argument("--out", default="/private/tmp/claude-501/s/519315766206/scratchpad/up/out")
 a = p.parse_args()
 
@@ -135,18 +138,42 @@ SeedVR2Transformer.__call__ = staged("DiT", SeedVR2Transformer.__call__)
 SeedVR2Util.apply_color_correction = staticmethod(staged("colour", SeedVR2Util.apply_color_correction))
 
 job = jobs.Job(kind="upscale", model=model.id, params={"image": name, "scale": a.scale})
-mp = w * h * a.scale**2 / 1e6
-result["plan"] = memory.low_plan(model, mp)
-result["need_gb"] = round(memory.need(model, mp) / GB, 1)
+mp, least = w * h * a.scale**2 / 1e6, w * h * min(2, a.scale) ** 2 / 1e6
+result["plan"] = memory.low_plan(model, mp, least_mp=least)
+result["need_gb"] = round(memory.need(model, mp, least_mp=least) / GB, 1)
 m.mark("import")
 t0 = time.perf_counter()
+ticks, cancel = [], {}  # (seconds, progress, text) of every progress call; when Cancel was asked
+
+
+def progress(f, s=""):
+    now = time.perf_counter()
+    ticks.append((round(now - t0, 2), round(f, 4), s))
+    if a.cancel_after and s.startswith("Decoding") and "decode" not in cancel:
+        cancel["decode"] = now
+        threading.Timer(a.cancel_after, lambda: cancel.setdefault("asked", time.perf_counter())).start()
+    if "asked" in cancel:
+        raise jobs.Cancelled()
+    m.mark("load" if f < 0.3 else "save" if f >= 1 else m.stage)
+
+
+engine = mlx_upscale.Engine()
 try:
-    files = mlx_upscale.Engine().run(job, model, lambda f, s: m.mark("load" if f < 0.3 else "save" if f >= 1 else m.stage))
+    files = engine.run(job, model, progress)
     result["file"] = str(files[0])
     result["size"] = Image.open(files[0]).size
+except jobs.Cancelled:
+    stopped = time.perf_counter()
+    result["cancel_s"] = round(stopped - cancel["asked"], 2)  # Cancel asked → the job's thread out of the engine
+    em = engine._model
+    result["restored"] = {"transformer": type(em.transformer).__name__, "tiling_config": str(em.tiling_config),
+                          "vae_wrappers_left": sorted(k for k in vars(em.vae) if k in ("encode", "decode"))}
 except Exception as e:  # noqa: BLE001
     result["error"] = str(e)
 result["seconds"] = round(time.perf_counter() - t0, 1)
+tiles = [t for t in ticks if " · tile " in t[2]]
+result["ticks"] = {"count": len(ticks), "tiles": len(tiles), "firsts": [t for t in tiles if " · tile 1 of " in t[2]],
+                   "last": ticks[-2:], "max_gap_s": round(max((b[0] - x[0] for x, b in zip(tiles, tiles[1:])), default=0), 2)}
 result["params"] = {k: v for k, v in job.params.items() if k in ("scale_used", "low_memory", "low_plan")}
 result |= m.report()
 if "file" in result:

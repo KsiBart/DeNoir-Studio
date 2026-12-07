@@ -33,6 +33,9 @@ LOW_CACHE_GB = 1  # and the cache held to 1 GB: as fast (12.0-12.4 s for 1 MP ou
 DIT_TILE = 128  # latents per side (8 px each): a 1024² output
 DIT_OVERLAP = 32  # latents shared by neighbouring tiles, blended with a ramp
 TILED_VAE = TilingConfig(vae_decode_tile_size=256, vae_encode_tile_size=256)
+# a tiled job's progress (share of the whole job) at the start of each stage, from the measured time per stage at ×4 of
+# 1024² on 16 GB (encode 74 s, DiT 27, decode 137, colour 11); the colour correction after decode reports nothing
+STAGES = (("Encoding the picture", 0.3, 0.51), ("Upscaling", 0.51, 0.59), ("Decoding the picture", 0.59, 0.97))
 
 
 def factor(width: int, height: int, scale: float, free_bytes: int | None = None) -> float:
@@ -66,25 +69,62 @@ def ramp(length: int, first: bool, last: bool, overlap: int = DIT_OVERLAP) -> mx
     return w
 
 
+def padded(side: int, scale: float) -> int:
+    """A side's length in pixels as mflux's SeedVR2 works on it (SeedVR2Util.preprocess_image): scaled, even, padded to 16."""
+    even = int(side * scale) // 2 * 2
+    return -(-even // 16) * 16
+
+
+def vae_tiles(side_px: int) -> int:
+    """VAE tiles along one side of a picture `side_px` padded pixels long, as mflux's VAETiler steps TILED_VAE: 32
+    latents per tile, 8 shared (encode: 64 px overlap; decode: 8 latents), the last one skipped when only shared."""
+    lat = side_px // 8
+    return sum(1 for s in range(0, lat, 24) if s == 0 or min(s + 32, lat) - s > 8)
+
+
+def ticker(progress, stage: int, n: int = 0):
+    """tick(i, n): progress before tile i (from 0) of n in STAGES[stage]; progress raises Cancelled."""
+    label, a, b = STAGES[stage]
+
+    def tick(i: int, n: int = n):
+        i = min(i, n - 1)  # shortcut: vae_tiles mirrors mflux's loop; were it off, the count stops at n instead of failing
+        progress(a + (b - a) * i / n, f"{label} · tile {i + 1} of {n}")
+    return tick
+
+
+def counting(fn, tick):
+    """fn, calling tick(i) before its i-th call: the VAE's encode / decode, called once per tile by mflux's tiler."""
+    calls = 0
+
+    def call(x):
+        nonlocal calls
+        tick(calls)
+        calls += 1
+        return fn(x)
+    return call
+
+
 class TiledDiT(nn.Module):
     """The DiT on overlapping latent tiles (one DiT pass each, blended), in place of the model's transformer: its
-    activations grow with the tile, not the picture."""
+    activations grow with the tile, not the picture. tick(i, n) before each tile (progress, Cancel)."""
 
-    def __init__(self, dit):
+    def __init__(self, dit, tick=None):
         super().__init__()
-        self.dit = dit
+        self.dit, self.tick = dit, tick
 
     def __call__(self, txt, vid, timestep):
         h, w = vid.shape[-2:]
         out, total = 0, 0
-        for y in (ys := tile_starts(h)):
-            for x in (xs := tile_starts(w)):
-                th, tw = min(DIT_TILE, h), min(DIT_TILE, w)
-                part = self.dit(txt=txt, vid=vid[..., y:y + th, x:x + tw], timestep=timestep).astype(mx.float32)
-                weight = ramp(th, y == 0, y == ys[-1])[:, None] * ramp(tw, x == 0, x == xs[-1])[None, :]
-                pad = [(0, 0)] * (part.ndim - 2) + [(y, h - y - th), (x, w - x - tw)]
-                out, total = out + mx.pad(part * weight, pad), total + mx.pad(weight, pad[-2:])
-                mx.eval(out, total)  # one tile's activations at a time
+        ys, xs = tile_starts(h), tile_starts(w)
+        for k, (y, x) in enumerate((y, x) for y in ys for x in xs):
+            if self.tick:
+                self.tick(k, len(ys) * len(xs))
+            th, tw = min(DIT_TILE, h), min(DIT_TILE, w)
+            part = self.dit(txt=txt, vid=vid[..., y:y + th, x:x + tw], timestep=timestep).astype(mx.float32)
+            weight = ramp(th, y == 0, y == ys[-1])[:, None] * ramp(tw, x == 0, x == xs[-1])[None, :]
+            pad = [(0, 0)] * (part.ndim - 2) + [(y, h - y - th), (x, w - x - tw)]
+            out, total = out + mx.pad(part * weight, pad), total + mx.pad(weight, pad[-2:])
+            mx.eval(out, total)  # one tile's activations at a time
         return (out / total).astype(vid.dtype)
 
 
@@ -108,7 +148,8 @@ class Engine:
             alpha = im.convert("RGBA").getchannel("A") if transparent else None  # SeedVR2 works on RGB: put it back after
         progress(0.05, "Loading the upscaler")
         cap_mlx()  # before loading and before every job (engines/memory.py)
-        plan = low_plan(model, w * h * upscale_factor(w, h, p.get("scale", 2)) ** 2 / 1e6)  # as engines.output_megapixels
+        asked = upscale_factor(w, h, p.get("scale", 2))
+        plan = low_plan(model, w * h * asked**2 / 1e6, least_mp=w * h * min(2.0, asked) ** 2 / 1e6)  # as engines.output_megapixels
         bits = QUANTIZE.get(plan)
         if plan:
             job.params["low_memory"] = True
@@ -117,21 +158,28 @@ class Engine:
             self._model, self._bits = SeedVR2(quantize=bits, model_config=ModelConfig.seedvr2_7b()), bits
         limit = cap_mlx()
         free = limit - mx.get_active_memory() - mx.get_cache_memory() if limit else None
-        f = factor(w, h, p.get("scale", 2), None if plan == "tiled" else free)  # tiled: the size barely matters
+        # shortcut: tiled skips the free-memory check (its peak barely grows with the size: 8.0-9.6 GB measured on a
+        # simulated 16 GB Mac); run it once on a real 16 GB Mac, and add a check if it goes over there
+        f = factor(w, h, p.get("scale", 2), None if plan == "tiled" else free)
         if f < MIN_FACTOR:
             raise RuntimeError(f"Not enough free memory to upscale {w}×{h} right now ({(free or 0) / 2**30:.0f} GB free). "
                                "Unload models or close other apps, then try again.")
         progress(0.3, f"Upscaling ×{round(f, 2):g} to about {int(w * f)}×{int(h * f)}")  # the model rounds the size a little
         previous = mx.set_cache_limit(LOW_CACHE_GB * GB if plan else max(0, need(model, w * h * f * f / 1e6) - WORKING_GB * GB))
-        if plan == "tiled":
-            dit, self._model.tiling_config = self._model.transformer, TILED_VAE
-            self._model.transformer = TiledDiT(dit)
+        m = self._model
+        if plan == "tiled":  # for this job only: progress before every tile (Cancel stops within one tile)
+            dit, tiling = m.transformer, m.tiling_config
+            scale = ScaleFactor(f).get_scaled_value(min(w, h)) / min(w, h)
+            n = vae_tiles(padded(w, scale)) * vae_tiles(padded(h, scale))
+            m.tiling_config, m.transformer = TILED_VAE, TiledDiT(dit, ticker(progress, 1))
+            m.vae.encode, m.vae.decode = counting(m.vae.encode, ticker(progress, 0, n)), counting(m.vae.decode, ticker(progress, 2, n))
         try:
-            result = self._model.generate_image(seed=random.randrange(2**31), image_path=str(src), resolution=ScaleFactor(f))
+            result = m.generate_image(seed=random.randrange(2**31), image_path=str(src), resolution=ScaleFactor(f))
         finally:
             mx.set_cache_limit(previous)
             if plan == "tiled":
-                self._model.transformer, self._model.tiling_config = dit, TilingConfig()
+                m.transformer, m.tiling_config = dit, tiling
+                del m.vae.encode, m.vae.decode  # the instance wrappers: the VAE's own methods again
         out = output_path(job, "png")
         image = result.image
         if alpha is not None:  # a Remove background result: without this its removed background comes back

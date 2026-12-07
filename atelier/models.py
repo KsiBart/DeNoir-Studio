@@ -41,6 +41,7 @@ class Model:
     low_plans: tuple = ()
     # first time estimate before this Mac has run the model, per mode ("full" or a low plan): seconds at the defaults on
     # the reference Mac (M5 Ultra, 64 GPU cores, weights in RAM) and GB read from the drive per run. Video: {"best", "fast"}.
+    # ((megapixels, seconds), ...): measured at those output sizes, in between on a straight line (estimate)
     seconds: dict = field(default_factory=dict)
     drive_gb: dict = field(default_factory=dict)
     clip_seconds: float = 0  # video: the longest single clip; a longer video is joined clips (long_video.py). 0 = no limit
@@ -121,7 +122,7 @@ CATALOG: list[Model] = [
         # 24.6 GB, 12.0 s); 54.6 / 35.4 dB from bf16, no visible change. Per MP: the engine's GB_PER_MP of working memory.
         # tiled (2026-12-07, 16 GB Macs): 4-bit DiT and VAE on tiles, 8.0 / 8.3 / 9.6 GB at 1 / 4.2 / 16.8 MP out
         low_plans=(("q8", 17, 5), ("q4", 13, 5), ("tiled", 9, 0.1)),
-        seconds={"full": 12, "q8": 12, "q4": 12, "tiled": 13},
+        seconds={"full": 12, "q8": 12, "q4": 12, "tiled": ((1, 12.8), (4.2, 68), (16.8, 248))},  # tiled: (output MP, s) measured
         ignore=("*fp8*", "*3b*", "*sharp*", "README.md", ".gitattributes"),
         license_url="https://huggingface.co/ByteDance-Seed/SeedVR2-7B",
     ),
@@ -240,13 +241,18 @@ REFERENCE_GPU_CORES = 64  # the Mac Model.seconds were measured on
 DRIVE_GBPS = 3  # shortcut: a guess for a small Mac's internal SSD (this Mac: 13 internal, 1 on USB); the first run corrects it
 
 
-def estimate(model: Model, mode: str):
+def estimate(model: Model, mode: str, megapixels: float = 1):
     """Seconds a job takes on this Mac before it has run one: the reference time scaled by GPU cores, plus reading the
-    streamed weights from the drive in low-memory mode. shortcut: cores ignore chip generations; history replaces it."""
+    streamed weights from the drive in low-memory mode. shortcut: cores ignore chip generations; history replaces it.
+    megapixels: the output size, for times measured at several sizes (SeedVR2 tiled)."""
     if mode not in model.seconds:
         return None
     scale = REFERENCE_GPU_CORES / max(1, config.TIER.get("gpu_cores") or REFERENCE_GPU_CORES)
     drive = model.drive_gb.get(mode, 0)
+    if isinstance(points := model.seconds[mode], tuple):  # the segment around megapixels, the first or last one outside
+        (m0, s0), (m1, s1) = next((a, b) for a, b in zip(points, points[1:]) if megapixels <= b[0] or b == points[-1])
+        mp = max(megapixels, points[0][0])  # never below the smallest measured
+        return round((s0 + (s1 - s0) * (mp - m0) / (m1 - m0)) * scale + drive / DRIVE_GBPS)
     if isinstance(model.seconds[mode], dict):
         return {k: round(v * scale + (drive.get(k, 0) if isinstance(drive, dict) else drive) / DRIVE_GBPS) for k, v in model.seconds[mode].items()}
     return round(model.seconds[mode] * scale + drive / DRIVE_GBPS)

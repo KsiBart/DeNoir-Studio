@@ -168,7 +168,7 @@ def mlx_video_ok() -> bool:
     return MLX_VIDEO
 
 
-def low_plan(model, megapixels: float = 0, extra_gb: float = 0, seconds: float = 0) -> str | None:
+def low_plan(model, megapixels: float = 0, extra_gb: float = 0, seconds: float = 0, least_mp: float = 0) -> str | None:
     """The low-memory plan a job of `model` runs with (docs/LOW_MEMORY.md), None for the full path. Settings →
     Low-memory mode Off: never; On: always; Auto: when the full path does not fit this Mac. The plan is the first of
     model.low_plans (best quality first) that fits, else the smallest. extra_gb: what this kind of job takes above
@@ -176,7 +176,10 @@ def low_plan(model, megapixels: float = 0, extra_gb: float = 0, seconds: float =
     seconds: a video clip's length (engines.clip_seconds): a long clip may not fit the full path where a short one does.
     shortcut: need() leaves extra_gb out (the queue does not tell edits apart); a small Mac caps the wait below it.
     A plan's peak grows with the clip's length by its gb_per_s (MLX video: measured at 5 and 15 s; the torch stream
-    plan: 5 s only, so none)."""
+    plan: 5 s only, so none).
+    least_mp: an upscale's output at ×2 (engines.output_megapixels least=True). SeedVR2's `tiled` plan (slow: ~1.5× the
+    time) runs only where 4-bit in one piece, its factor lowered to the memory, would give less than ×2: where q4 does
+    not fit at least_mp. So 48 GB and up keep q4 lowered for ×4 of 1024² (64 GB: ×2.8) as before (docs/LOW_MEMORY.md)."""
     plans = [e[0] for e in model.low_plans if not e[0].startswith("mlx") or mlx_video_ok()]
     if not plans or (choice := config.settings()["low_memory"]) == "off":
         return None
@@ -184,7 +187,10 @@ def low_plan(model, megapixels: float = 0, extra_gb: float = 0, seconds: float =
     if choice == "auto" and full_need(model, megapixels, seconds) * GB <= room:
         return None
     sizes = [(name, plan_gb(model, name, megapixels, seconds) + extra_gb) for name in plans]
-    return next((name for name, gb in sizes if gb * GB <= room), min(sizes, key=lambda x: x[1])[0])
+    pick = next((name for name, gb in sizes if gb * GB <= room), min(sizes, key=lambda x: x[1])[0])
+    if pick == "tiled" and least_mp and (plan_gb(model, "q4", least_mp) + extra_gb) * GB <= room:
+        return "q4"  # the engine lowers its factor to the free memory, still ×2 or more
+    return pick
 
 
 CONDITION_S = 7  # a long video's later clips also carry the previous clip's last second and the anchor: their peak is
@@ -206,7 +212,7 @@ def clip_cap(model, later: bool = True) -> float:
     return longest
 
 
-def need(model, megapixels: float = 0, seconds: float = 0, later: bool = False) -> int:
+def need(model, megapixels: float = 0, seconds: float = 0, later: bool = False, least_mp: float = 0) -> int:
     """Bytes a job of `model` needs free before its model loads: its measured peak, plus model.gb_per_mp for each
     output megapixel above the first (upscale, text to image), or the same for its low-memory plan (a long video's
     later clip, `later`: as a clip CONDITION_S longer); rounded up to
@@ -214,7 +220,7 @@ def need(model, megapixels: float = 0, seconds: float = 0, later: bool = False) 
     reserve, else a 24 GB Mac could never wait for its 13 GB)."""
     total = psutil.virtual_memory().total
     gb = full_need(model, megapixels, seconds)
-    if plan := low_plan(model, megapixels, seconds=seconds):
+    if plan := low_plan(model, megapixels, seconds=seconds, least_mp=least_mp):
         gb = plan_gb(model, plan, megapixels, seconds + (CONDITION_S if later else 0))
     cap = total // 2 - RESERVE if total >= 64 * GB else total - 2 * RESERVE
     return max(0, min(math.ceil(gb) * GB, cap))
