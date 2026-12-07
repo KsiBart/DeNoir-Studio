@@ -1,6 +1,6 @@
 [project]
 name = "atelier"
-version = "0.7.1"
+version = "0.8.0"
 description = "Local, open-source studio for images, video and face swap on Apple Silicon."
 readme = "README.md"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
