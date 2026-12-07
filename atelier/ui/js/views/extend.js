@@ -7,7 +7,7 @@
 // joins the Image strip, marked Extended.
 
 import { api, jobsOf, state } from "../store.js";
-import { button, modelName, rovingFocus } from "../kit.js";
+import { button, modelName, queueLine, rovingFocus } from "../kit.js";
 import { h, mediaUrl, toast } from "../ui.js";
 
 const FRAMES = [["21:9", 21 / 9], ["16:9", 16 / 9], ["4:3", 4 / 3], ["1:1", 1], ["3:4", 3 / 4], ["9:16", 9 / 16], ["margin", null]];
@@ -52,7 +52,12 @@ export function extendButton(job, index = 0) {
   const sizer = new ResizeObserver(() => place()); // the stage shrinks when the panel docks under it
 
   const place = () => {
-    if (!bar) { // floating: above its button, else under it
+    const pane = !bar && anchor.closest(".g-info");
+    if (pane) { // Gallery Info: to the left of the pane, over the gallery, 24 px clear, its foot level with Extend… (R4 #47)
+      const b = anchor.getBoundingClientRect(), p = pop.getBoundingClientRect();
+      pop.style.left = `${Math.max(8, pane.getBoundingClientRect().left - 24 - p.width)}px`;
+      pop.style.top = `${Math.max(8, Math.min(b.bottom - p.height, innerHeight - p.height - 8))}px`;
+    } else if (!bar) { // floating: above its button, else under it
       const b = anchor.getBoundingClientRect(), box = (anchor.closest(".result-bar, aside") || anchor).getBoundingClientRect(), p = pop.getBoundingClientRect();
       pop.style.left = `${Math.max(8, Math.min(box.right - p.width, innerWidth - p.width - 8))}px`;
       const above = b.top - 12 - p.height;
@@ -86,9 +91,9 @@ export function extendButton(job, index = 0) {
         h("span", { html: size ? drawing(s, size[0], size[1], s === shape) : "" }), h("b", {}, name), note && h("small", {}, note)); // disabled: the reason as text, not a hover title
     }));
     go.disabled = !m || !f;
-    const busy = [...state.jobs.values()].filter((j) => j.state === "running" || j.state === "queued").length;
+    const busy = queueLine();
     note.replaceChildren(...(!m ? ["Install Qwen-Image 2.1 in Models to extend pictures"] : !f ? ["Pick a frame"]
-      : [`${f[0]}×${f[1]} · ${modelName(m)} · `, busy ? `joins the queue · ${busy} ahead` : h("b", {}, about()), " · joins the strip as “Extended”"]));
+      : [`${f[0]}×${f[1]} · ${modelName(m)} · `, busy || h("b", {}, about()), " · joins the strip as “Extended”"]));
     pop.replaceChildren(
       h("div", { class: "pop-head" }, h("b", {}, "Extend picture"), h("span", {}, "The scene continues into the dashed area · the original stays untouched"),
         button("quiet", "", { icon: "close", title: "Close (esc)", compact: true, onClick: () => close(true), cls: "pop-x" })),
@@ -175,7 +180,7 @@ export function extendButton(job, index = 0) {
     close(true);
     try {
       const { name } = await api.useResult(job.id, index);
-      await api.submit("image", m, { image: name, extend: { shape: s }, prompt: text });
+      await api.submit("image", m, { image: name, extend: { shape: s }, prompt: text, source_prompt: job.params.prompt || null }); // source_prompt: only for the caption (R4 #84)
       toast(s === "margin" ? "Extending on all sides…" : `Extending to ${s}…`);
       prompt.value = "";
     } catch (err) {

@@ -2,7 +2,7 @@
 // segmented control, Favourites as a toggle, the model as a popup that lights up when it filters, search with ⌘F.
 
 import { api, avatarOf, jobsOf, screenOf, state, subscribe, teamOf } from "../store.js";
-import { button, contextMenu, emptyState, fmt, friendlyError, jobTime, kindLabel, modelName, moreMenu, openMenu, rovingFocus, statusText } from "../kit.js";
+import { button, contextMenu, emptyState, fmt, friendlyError, jobTime, kindLabel, modelName, moreMenu, openMenu, rovingFocus, statusHead, statusText } from "../kit.js";
 import { downloadButton, h, isVideo, lightbox, media, mediaUrl, toast } from "../ui.js";
 import { openCompare } from "./compare.js";
 import { lightboxActions, nth, openInStudio, plainPrompt, useIn } from "./studio.js";
@@ -40,8 +40,6 @@ const I = {
 const KINDS = { "": "All", image: "Images", video: "Videos", faceswap: "Face swaps" };
 const SCREENS = { image: "Image", video: "Video", faceswap: "Face Swap", avatars: "Avatars" };
 
-// "0:05", "1:20"
-const clock = (seconds) => { const t = Math.round(seconds); return `${(t / 60) | 0}:${String(t % 60).padStart(2, "0")}`; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // "Today", "Yesterday", "Tuesday, 2 December" (with the year when it is not this year)
@@ -93,15 +91,18 @@ const handoff = (kind, j, index = 0) => useIn(kind, j, index).catch(oops);
 // per action"; "Reuse settings" is only said on the screen that made it)
 export const openLabel = (j) => `Open in ${SCREENS[screenOf(j.kind)] || kindLabel(j.kind)}`;
 
-// The ⋯ menu of a tile (and its right-click menu): open first, Move to Trash last, red, with Undo
+// The ⋯ menu of a tile (and its right-click menu), the one action model of every result (R4 #8): Open large first, then
+// Open in and the hand-offs, then Favourite, Download, Show in Finder, and Move to Trash last, red, with Undo
 function tileMenu(j, { look } = {}) {
-  const n = j.outputs.length, video = videoRun(j);
+  const n = j.outputs.length, video = videoRun(j), swap = state.features?.face_swap !== false && screenOf(j.kind) !== "faceswap";
   return () => [
-    { label: openLabel(j), kbd: "↩", icon: I.open, title: "Open it on its screen with its prompt and settings", run: () => openInStudio(j, 0) },
-    look && { label: "Quick Look", kbd: "Space", icon: I.zoom, run: look },
+    look && { label: "Open large", kbd: "Space", icon: I.zoom, run: look },
     "-",
-    !video ? { label: "Animate in Video", icon: I.video, run: () => handoff("video", j) }
-      : state.features?.face_swap !== false && screenOf(j.kind) !== "faceswap" && { label: "Use in Face Swap", icon: I.swap, run: () => handoff("faceswap", j) },
+    { label: openLabel(j), kbd: "↩", icon: I.open, title: "Open it on its screen with its prompt and settings", run: () => openInStudio(j, 0) },
+    !video && { label: "Edit in Image…", icon: "edit", run: () => handoff("edit", j) },
+    !video && j.kind !== "faceswap" && { label: "Refine in Image", icon: "refine", run: () => handoff("image", j) },
+    !video && { label: "Animate in Video", icon: "animate", run: () => handoff("video", j) },
+    swap && { label: "Use in Face Swap", icon: I.swap, run: () => handoff("faceswap", j) },
     n > 1 && !video && { label: `Compare the ${n} images`, kbd: "⌘K", icon: I.compare, run: () => openCompare(j) },
     "-",
     { label: j.params.favourite ? "Remove from Favourites" : "Add to Favourites", kbd: "⌘L", icon: I.heart, run: () => favourite(j) },
@@ -133,13 +134,14 @@ export function galleryView() {
     openMenu(modelBtn, [{ label: "All models", icon: model ? I.none : I.check, run: () => { model = ""; render(); } }, "-",
       ...used.map((id) => ({ label: modelName(id), icon: id === model ? I.check : I.none, run: () => { model = id; render(); } }))]);
   } });
-  const sizeBtn = h("button", { type: "button", class: "g-tbtn g-icon", title: "Larger tiles", "aria-label": "Larger tiles", "aria-pressed": String(big), html: I.grid,
+  const sizeBtn = h("button", { type: "button", class: "g-tbtn g-lbl", title: "Larger tiles", "aria-label": "Larger tiles", "aria-pressed": String(big), html: `${I.grid}<span>Larger tiles</span>`,
     onclick: () => { big = !big; localStorage.setItem("gallery.big", big ? "1" : "0"); sizeBtn.setAttribute("aria-pressed", String(big)); root.classList.toggle("g-big", big); } });
   const search = h("input", { type: "search", placeholder: "Search prompts", "aria-label": "Search prompts", "aria-keyshortcuts": "Meta+F",
     oninput: () => { query = search.value.trim(); render(); },
     onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = ""; query = ""; render(); } } });
   const searchBox = h("label", { class: "g-search" }, h("span", { style: "display:contents", html: I.search }), search, h("kbd", { "aria-hidden": "true" }, "⌘F"));
   const setKind = (k) => { kind = k; render(); };
+  search.addEventListener("blur", () => setTimeout(() => syncTokens())); // folded again: its chip shows the search is on
   const syncToolbar = () => {
     seg.querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.kind === kind); b.setAttribute("aria-pressed", String(b.dataset.kind === kind)); });
     favBtn.classList.toggle("act", fav);
@@ -239,7 +241,7 @@ export function galleryView() {
       fresh && h("span", { class: "g-newdot", "aria-hidden": "true" }, "New"),
       (n > 1 || p.favourite) && h("span", { class: "g-tl" }, n > 1 && pillEl("", I.stack, n), p.favourite && h("span", { class: "g-heart", title: "Favourite", html: I.heart })),
       h("span", { class: "g-bl" }, badgeOf(j)),
-      video && h("span", { class: "g-br" }, pillEl("", I.play, length ? clock(length) : "Video")),
+      video && h("span", { class: "g-br" }, pillEl("", I.play, length ? fmt.duration(length) : "Video")),
       h("span", { class: "g-cap", "aria-hidden": "true" }, h("b", {}, p.prompt || kindLabel(j.kind)), h("small", {}, [modelName(j.model), n > 1 && noun(j)].filter(Boolean).join(" · "))));
     contextMenu(el, more);
     more.addEventListener("focus", () => el.focus({ preventScroll: true })); // a closed menu hands focus back to its tile
@@ -248,7 +250,7 @@ export function galleryView() {
 
   // ---- Info (⌘I): the prompt, settings and file, and what you can do with this run, all in words ----
   const pane = h("aside", { class: "g-info", "aria-label": "Info" });
-  const infoBtn = h("button", { type: "button", class: "g-tbtn g-icon", title: "Info (⌘I)", "aria-label": "Info", "aria-keyshortcuts": "Meta+I", html: I.info, onclick: () => toggleInfo() });
+  const infoBtn = h("button", { type: "button", class: "g-tbtn g-lbl", title: "Info (⌘I)", "aria-label": "Info", "aria-keyshortcuts": "Meta+I", html: `${I.info}<span>Info</span><kbd class="g-k" aria-hidden="true">⌘I</kbd>`, onclick: () => toggleInfo() });
   const toggleInfo = (on = !info) => {
     info = on;
     localStorage.setItem("gallery.info", info ? "1" : "0");
@@ -270,7 +272,7 @@ export function galleryView() {
     const length = p.duration ?? p.seconds, team = teamOf(p);
     const { change, make } = lightboxActions(j, i);
     const openBtn = button("primary", openLabel(j), { icon: I.open, cls: "g-open", onClick: () => openInStudio(j, i) });
-    openBtn.append(h("small", {}, "· prompt and settings"));
+    openBtn.append(h("small", {}, j.kind === "faceswap" ? "· faces and settings" : "· prompt and settings")); // a swap has no prompt
     const seed = typeof p.seed === "number" ? (p.extend ? p.seed : p.seed + nth(out)) : null; // file n of a run: the run's seed + n
     const files = h("dd", {}, `${n} ${(out.split(".").pop() || "").toUpperCase()}`);
     fileSizes(j).then((bytes) => { if (bytes) files.textContent = `${n} ${(out.split(".").pop() || "").toUpperCase()} · ${size(bytes)}`; });
@@ -279,7 +281,7 @@ export function galleryView() {
       h("span", { style: "display:contents", html: ic }), h("span", {}, label), kbd && h("kbd", { class: "g-k" }, kbd));
     pane.replaceChildren(...[head, // native replaceChildren writes undefined/false as text: only nodes go in
       h("div", { class: "g-pv-wrap" },
-        h("button", { type: "button", class: `g-pv${j.kind === "remove_background" ? " cutout" : ""}`, title: "Quick Look (Space)", "aria-label": "Quick Look", onclick: () => look(j, i) },
+        h("button", { type: "button", class: `g-pv${j.kind === "remove_background" ? " cutout" : ""}`, title: "Open large (Space)", "aria-label": "Open large", onclick: () => look(j, i) },
           video ? h("img", { src: `/api/jobs/${j.id}/poster?index=${i}`, alt: "" }) : media(out),
           n > 1 && pillEl("g-of", null, `${i + 1} of ${n}`)),
         n > 1 && h("div", { class: "g-dots" }, j.outputs.map((_, k) => h("button", { type: "button", "aria-label": `${video ? "Video" : "Image"} ${k + 1} of ${n}`, "aria-current": k === i ? "true" : null,
@@ -300,6 +302,7 @@ export function galleryView() {
       make.length > 0 && h("section", { class: "g-group" }, h("h3", { class: "g-ptitle" }, "Make something new"), h("div", { class: "g-grid2" }, make)),
       h("div", { class: "g-rows" },
         n > 1 && !video && link(`Compare the ${n} images`, I.compare, () => openCompare(j), "⌘K"),
+        link(p.favourite ? "Remove from Favourites" : "Add to Favourites", I.heart, () => favourite(j), "⌘L"),
         link("Download", I.download, () => download(j), "⌘S"),
         link("Show in Finder", I.finder, () => reveal(j)),
         link(n > 1 ? `Move ${noun(j)} to Trash` : "Move to Trash", I.trash, () => trashRun(j), "⌘⌫", true))].filter(Boolean));
@@ -364,10 +367,12 @@ export function galleryView() {
   const syncTokens = () => {
     const token = (label, drop) => h("button", { type: "button", class: "g-tok", title: `Remove the filter ${label}`, onclick: () => apply({ ...filters(), ...drop }) },
       label, h("span", { style: "display:contents", html: I.x }));
-    const all = [query && token(`“${query}”`, { q: "" }), kind && token(KINDS[kind], { kind: "" }), fav && token("Favourites", { fav: false }), model && token(modelName(model), { model: "" }),
-      person && token(`With ${avatarOf(person)?.name || "an avatar"}`, { person: "" })].filter(Boolean);
+    // chips only for filters without a control of their own: the avatar filter, and a search while its field is folded to
+    // an icon (narrow column); the kind, Favourites and Model controls light up themselves (R4 #50)
+    const folded = searchBox.offsetWidth > 0 && searchBox.offsetWidth < 60;
+    const all = [query && folded && token(`“${query}”`, { q: "" }), person && token(`With ${avatarOf(person)?.name || "an avatar"}`, { person: "" })].filter(Boolean);
     tokens.hidden = !all.length;
-    tokens.replaceChildren(...all, ...(all.length ? [h("button", { type: "button", class: "g-link", onclick: clearAll }, "Clear all")] : []));
+    tokens.replaceChildren(...all, ...(all.length > 1 ? [h("button", { type: "button", class: "g-link", onclick: clearAll }, "Clear all")] : []));
   };
   const nounOf = (k, n) => (n === 1 ? { "": "result", image: "image", video: "video", faceswap: "face swap" } : { "": "results", image: "images", video: "videos", faceswap: "face swaps" })[k];
   const noMatch = (all) => {
@@ -383,10 +388,16 @@ export function galleryView() {
     const kinds = near && [...new Set(near.hits.map((j) => screenOf(j.kind)))];
     const dropped = { kind: `the ${KINDS[kind]} filter`, model: `the ${modelName(model)} filter`, fav: "the Favourites filter", person: `the ${avatarOf(person)?.name || "avatar"} filter`, q: `the search “${query}”` };
     const hitNoun = near && nounOf(kinds.length === 1 && kinds[0] in KINDS ? kinds[0] : "", near.hits.length);
+    const on = ["kind", "model", "fav", "person", "q"].filter((k) => f[k]).length;
+    const showAll = { label: `Show all ${all.length}`, run: clearAll };
+    // Favourites with none at all: say how to add one (R4 #50)
+    if (fav && on === 1 && !all.some((j) => j.params.favourite)) return emptyState({ icon: I.heart, title: "No favourites yet",
+      text: "Press ⌘L or the heart on any result to keep it here.", actions: [showAll] });
     return emptyState({ icon: I.search,
       title: query ? `No ${what} match “${query}”` : `No ${what}${model ? ` from ${modelName(model)}` : ""}`,
-      text: h("span", {}, why, near && [`Without ${dropped[near.k]} there ${near.hits.length === 1 ? "is" : "are"} `, h("b", {}, `${near.hits.length} ${hitNoun}`), "."]),
-      actions: [near && { label: `Show the ${near.hits.length} ${hitNoun}`, run: () => apply(near.g) }, { label: "Clear filters", run: clearAll, kind: near ? "secondary" : "primary" }].filter(Boolean) });
+      text: h("span", {}, why, on > 1 && near && [`Without ${dropped[near.k]} there ${near.hits.length === 1 ? "is" : "are"} `, h("b", {}, `${near.hits.length} ${hitNoun}`), "."]),
+      // one filter on: one way back, "Show all 29"; several: the nearest hit, then clear them all
+      actions: on > 1 ? [near && { label: `Show the ${near.hits.length} ${hitNoun}`, run: () => apply(near.g) }, { label: "Clear filters", run: clearAll, kind: near ? "secondary" : "primary" }].filter(Boolean) : [showAll] });
   };
   const firstRun = () => emptyState({ icon: I.grid, title: "Your pictures and videos land here",
     text: "Everything you make is saved on this Mac and grouped by day. Search, filters and favourites appear once there is something to sort.",
@@ -395,7 +406,6 @@ export function galleryView() {
 
   // the queue's run order is the server's (the drawer can reorder it); jobs it does not list yet go last, oldest first
   const queuePos = (j) => (state.waiting.includes(j.id) ? state.waiting.indexOf(j.id) : 1e6 + j.created);
-  const queuedInOrder = () => jobsOf("").filter((x) => x.state === "queued").sort((a, b) => queuePos(a) - queuePos(b));
   let queuedSeen = null;
   const askOrder = () => { // a job joined or left the queue: ask for the order again, as the drawer does
     const ids = jobsOf("").filter((x) => x.state === "queued").map((x) => x.id).sort().join();
@@ -407,9 +417,9 @@ export function galleryView() {
   const syncPending = () => groups.querySelectorAll(".g-pend").forEach((el) => {
     const j = state.jobs.get(el.dataset.pend);
     if (!j) return;
-    const parts = statusText(j).split(" · "), waiting = queuedInOrder();
-    const head = j.state === "queued" ? `${kindLabel(j.kind)} · waiting` : parts[0];
-    const sub = j.state === "queued" ? `#${waiting.indexOf(j) + 1} in queue` : parts.find((x) => /left$/.test(x)) || parts[1];
+    const parts = statusText(j).split(" · "); // "Image · Waiting #2" while it waits, the same words as every screen
+    const head = j.state === "queued" ? parts.join(" · ") : statusHead(j);
+    const sub = j.state === "queued" ? "" : parts.find((x) => /left$/.test(x));
     el.querySelector("b").textContent = head;
     el.querySelector("small").textContent = [modelName(j.model), sub].filter(Boolean).join(" · ");
     el.querySelector("i").style.width = `${Math.round((j.state === "running" ? j.progress || 0 : 0) * 100)}%`;
@@ -481,10 +491,10 @@ export function galleryView() {
     if (act && (k === "c") === e.shiftKey) { e.preventDefault(); act(); }
   };
   document.addEventListener("keydown", keys);
-  const selectBtn = h("button", { type: "button", class: "g-tbtn g-icon g-norm", title: "Select several (or ⌘-click, ⇧-click, drag)", "aria-label": "Select several", html: I.select, onclick: () => setSelecting(true) });
-  const doneTop = h("button", { type: "button", class: "g-tbtn act g-sel-only", onclick: () => setSelecting(false) }, "Done");
+  // words at 1440, the icon with its shortcut in the tooltip at 1280 (R4 #87)
+  const selectBtn = h("button", { type: "button", class: "g-tbtn g-lbl g-norm", title: "Select several (⌘-click, ⇧-click or drag)", "aria-label": "Select several", html: `${I.select}<span>Select</span>`, onclick: () => setSelecting(true) });
   [infoBtn, sizeBtn, searchBox].forEach((x) => x.classList.add("g-norm"));
-  const toolbar = h("div", { class: "g-toolbar" }, seg, favBtn, modelBtn, h("span", { class: "grow" }), selectBtn, infoBtn, sizeBtn, searchBox, doneTop);
+  const toolbar = h("div", { class: "g-toolbar" }, seg, favBtn, modelBtn, h("span", { class: "grow" }), selectBtn, infoBtn, sizeBtn, searchBox); // select mode ends with the bar's one "Done esc" (R4 #46)
   // G1: the title, toolbar and filter tokens stay pinned while the grid scrolls; pinned, the title shrinks and the
   // day line of the day under it ("Today · 24 runs · 33 files") sits beside it
   const now = h("span", { class: "g-now", "aria-hidden": "true" });
@@ -528,6 +538,6 @@ export function readyToast(job) {
   const out = job.outputs[0] || "", video = isVideo(out), p = job.params, length = p.duration ?? p.seconds;
   toast(h("span", { class: "toast-ready" },
     out && h("img", { src: video ? `/api/jobs/${job.id}/poster` : mediaUrl(out), alt: "" }),
-    h("span", {}, h("b", {}, `${kindLabel(job.kind)} ready`), h("small", {}, [plainPrompt(p), video && length && clock(length)].filter(Boolean).join(" · ")))),
+    h("span", {}, h("b", {}, `${kindLabel(job.kind)} ready`), h("small", {}, [plainPrompt(p), video && length && fmt.duration(length)].filter(Boolean).join(" · ")))),
   false, { label: video ? "Play" : "Open", run: () => (video ? lightbox(job, { index: 0, onReuse: (x) => openInStudio(x, 0) }) : openInStudio(job, 0)) });
 }

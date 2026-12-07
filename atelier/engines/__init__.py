@@ -50,6 +50,12 @@ def video_prompt(prompt) -> str:
     return text or STILL_MOTION
 
 
+def overlap(fps: float) -> int:
+    """Frames a long video's next clip repeats from the one before (long_video.py): about a second, on LTX's 8n + 1
+    grid (25 at 24 fps), so the picture's motion and the sound carry on across the join."""
+    return max(1, int(float(fps) / 8 + 0.5)) * 8 + 1  # rounds as the Video screen's JavaScript does
+
+
 UPSCALE_MAX_SIDE = 4096
 
 

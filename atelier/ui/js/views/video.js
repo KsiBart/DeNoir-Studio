@@ -1,13 +1,13 @@
 import { chooseLine, dropZone, h, toast } from "../ui.js";
-import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, studio, teamNames, withChips, withPeople } from "./studio.js";
+import { ago, aspectOf, avatarPicker, fit, generate, modelPicker, plainPrompt, promptChips, recentPanel, restore, RETRY_DROP, studio, teamNames, withChips, withPeople } from "./studio.js";
 import { api, jobsOf, setting, state, subscribe, teamOf } from "../store.js";
-import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, rovingFocus, statusText, stopButton, waitingIndex } from "../kit.js";
+import { button, didntFinish, fmt, icon, makeRow, missingModel, modelName, queueLine, rovingFocus, runName, statusText, stopButton, waitingIndex } from "../kit.js";
 import { openQueue } from "./queue.js";
 import { enhancer, hint as chips } from "./enhance.js";
 
 const SIZES = { "16:9": [1280, 704], "9:16": [704, 1280], "1:1": [960, 960], "3:2": [768, 512] };
-const LENGTHS = [3, 5, 8, 10]; // seconds; [URGENT] fixed steps instead of the 2-10 s slider (ux2 board 2, v1)
-const LONG = [20, 30, 45, 60, 90]; // one job of joined clips (long_video.py, owner 2026-12-06): the lengths above the model's longest clip
+// seconds, one row for every length (r4 #26): past the model's longest clip it is one job of joined clips (long_video.py)
+const LENGTHS = [3, 5, 10, 15, 30, 60, 90];
 const form = { model: null, prompt: "", negative_prompt: "", ratio: "16:9", width: 1280, height: 704, seconds: 5, fps: 24, seed: "", image: null, aspect: null, fast: false, avatars: [], face_lock: true, vary_expression: true, vary_hair: false,
   from: null }; // from: the start image is a frame of a clip (R2 V4): {label: "Last frame", prompt, ratio}
 // "Original": the start image's shape at the pixel count of the model's default size, on LTX's grid (engines.GRID)
@@ -24,14 +24,19 @@ const clipMax = () => videoModel()?.clip_seconds || 10; // the longest single cl
 const clipsOf = (seconds, fps) => {
   const frames = seconds * fps + 1, longest = Math.floor((clipMax() * fps) / 8) * 8 + 1;
   if (frames <= longest) return [frames];
-  const n = Math.ceil((frames - 1) / (longest - 1));
-  return Array(n).fill(Math.max(8, Math.round((frames - 1) / n / 8) * 8) + 1);
+  const lap = Math.max(1, Math.round(fps / 8)) * 8 + 1; // each clip opens on the last second of the one before
+  const n = Math.ceil((frames - lap) / (longest - lap));
+  const k = Math.round((frames - n + (n - 1) * lap) / 8); // 8-frame steps over all clips
+  return Array.from({ length: n }, (_, i) => Math.min(longest, (Math.floor(k / n) + (i >= n - (k % n) ? 1 : 0)) * 8 + 1));
 };
-function rate(fast) {
+const rateRuns = (fast, low) => jobsOf("video").filter((j) => j.kind === "video" && j.state === "done" && j.started && j.finished && !!j.params.fast === fast && j.params.frames && j.params.width && !!j.params.low_memory === low).slice(0, 5);
+function rate(fast, other = true) {
   const low = lowMemory(); // low-memory runs are slower: only runs in the same mode count
-  const runs = jobsOf("video").filter((j) => j.kind === "video" && j.state === "done" && j.started && j.finished && !!j.params.fast === fast && j.params.frames && j.params.width && !!j.params.low_memory === low).slice(0, 5);
+  const runs = rateRuns(fast, low);
   const first = videoModel()?.estimate_s; // the server's guess for this Mac and mode: {best, fast} seconds for 5 s at 16:9
-  if (!runs.length) return (first?.[fast ? "fast" : "best"] ?? DEFAULT_SECONDS[fast ? "fast" : "best"]) / BASE;
+  const guess = (f) => (first?.[f ? "fast" : "best"] ?? DEFAULT_SECONDS[f ? "fast" : "best"]) / BASE;
+  // no run in this mode yet: the other mode's runs scaled by the guessed ratio, so Fast never just repeats Best (r4 #26)
+  if (!runs.length) return other !== false && rateRuns(!fast, low).length ? rate(!fast, false) * (guess(fast) / guess(!fast)) : guess(fast);
   return runs.reduce((s, j) => s + (j.finished - j.started) / (j.params.frames * j.params.width * j.params.height), 0) / runs.length;
 }
 // a long video: its clips one after another, each estimated as a single clip
@@ -125,7 +130,7 @@ function progressCard(job, { others }) {
   return h("div", { class: "progress-card vcard", role: "status" },
     h("div", { class: "vcard-head" },
       h("div", {},
-        h("h3", {}, clipOf(job) ? `Making your video · clip ${clipOf(job)[1]} of ${clipOf(job)[2]}` : "Making your video"),
+        h("h3", {}, statusText(job).split(" · ").slice(0, clipOf(job) ? 2 : 1).join(" · ")), // "Video · clip 2 of 4": the status line's words (the steps are below)
         h("p", {}, [elapsed >= 1 && `${clock(elapsed)} so far`, left != null && `${about(left)} left`].filter(Boolean).join(" · ") || "Starting")),
       others > 0 && queue(`${others} waiting ›`), stop),
     h("ol", { class: "vsteps" }, rows),
@@ -143,7 +148,7 @@ function startsAfter(job) {
   const first = all.find((j) => j.state === "running");
   const ahead = waitingIndex(job) > 1;
   const left = first && first.progress >= 0.03 && first.started ? ((Date.now() / 1000 - first.started) * (1 - first.progress)) / first.progress : null;
-  return first ? `Starts after ${statusText(first).split(" · ")[0]}${!ahead && left != null ? `, in ${about(left)}` : ""}` : "Starts when the Mac has room";
+  return first ? `Starts after ${runName(first)}${!ahead && left != null ? `, in ${about(left)}` : ""}` : "Starts when the Mac has room"; // R4 #93
 }
 
 // A video you are not watching (R2 V2): one slim line above the toolbar of the clip you are, never a card over it.
@@ -153,7 +158,7 @@ function slimLine(job) {
   const text = plainPrompt(job.params), short = text.length > 34 ? `${text.slice(0, 32).trimEnd()}…` : text;
   const left = leftOf(job);
   const sep = "\u00a0· "; // a no-break space before the dot: when the line wraps, the "·" stays at the end of the line above
-  const head = n ? `Next video${sep}Waiting #${n}` : load ? `Loading ${modelName(job.model)}` : clipOf(job) ? `Making a video${sep}clip ${clipOf(job)[1]} of ${clipOf(job)[2]}` : "Making a video";
+  const head = n ? `Video${sep}Waiting #${n}` : load ? `Loading ${modelName(job.model)}` : clipOf(job) ? `Video${sep}clip ${clipOf(job)[1]} of ${clipOf(job)[2]}` : "Video";
   const tail = n ? startsAfter(job) : load ? "" : [`${Math.round((job.progress || 0) * 100)}%`, left != null && `${about(left)} left`].filter(Boolean).join(sep);
   return h("div", { class: "vline", role: "status" },
     h("span", { class: "vline-n", "aria-hidden": "true" }, n ? `#${n}` : icon("video")),
@@ -182,14 +187,6 @@ function busyStage(job) {
 // ---- a run that didn't finish (R2 V1): its own tile and frame, until you remove it -------------------------------
 const removing = new Set(); // runs removed with Undo still possible: hidden here, deleted when the Undo toast goes
 const failedRun = (j) => j.kind === "video" && j.state === "error" && !j.outputs.length && !removing.has(j.id) && !/^Stopped\b/.test(j.error || ""); // a stop is not a failure
-function failTile(j, { sel, pick }) {
-  const why = didntFinish(j), prompt = plainPrompt(j.params) || "Video";
-  return h("div", { class: `thumb fail${sel ? " sel" : ""}`, role: "option", "aria-selected": String(sel), "data-id": j.id, onclick: pick,
-    title: `${why.line} · ${prompt}`, "aria-label": `Didn't finish · ${prompt}` },
-    j.params.image && h("img", { src: `/uploads/${encodeURIComponent(j.params.image)}`, alt: "", onerror: (e) => e.target.remove() }),
-    sel && h("span", { class: "check", "aria-label": "Shown" }),
-    h("span", { class: "fail-mark" }, icon("alert"), "Didn't finish"));
-}
 // Out of memory while another model of this app still holds memory: name it, with the Monitor's own Unload
 const engineModel = (name) => {
   const ids = state.models.filter((m) => m.engine === name).map((m) => m.id);
@@ -218,7 +215,7 @@ function runBar(job, { reuse, remove }) {
     h("p", { class: "result-caption", title: job.params.prompt || null }, h("b", {}, first), h("span", { class: "cap-meta" }, rest.join(" · "))),
     h("div", { class: "result-acts" },
       button("secondary", "Reuse settings", { icon: "reuse", title: "Put this run's prompt and settings back on the left", onClick: () => reuse(job) }),
-      job.state === "error" && button("secondary", "Remove", { icon: "trash", title: "Remove this run from the strip (Undo in the message)", onClick: () => remove(job) })));
+      job.state === "error" && button("secondary", "Move to Trash", { icon: "trash", title: "Take this run off the strip (Undo in the message)", onClick: () => remove(job) })));
 }
 
 // ⋯ and toolbar icons of a clip (R2 V4): every menu row has one
@@ -257,13 +254,13 @@ export function videoView() {
     const empty = !form.prompt.trim(); // a start image may go without a prompt (owner, 2026-12-06); without one a prompt is needed
     if (empty && !form.image) return foot.setReason("Write a prompt, or add a start image", true);
     if (!go.hasAttribute("aria-busy")) go.disabled = false; // not while generate() adds it to the queue
-    const busy = [...state.jobs.values()].some((j) => j.state === "running" || j.state === "queued");
+    const busy = queueLine();
     const cont = form.image && form.from; // one line: the size makes way for the queue or the continued clip
     const chipped = !setting("prompt_helper") && (chips.camera || chips.motion);
     const clips = clipsOf(form.seconds, form.fps).length; // a long video says how it is made
     why.replaceChildren(empty ? `No prompt: the photo moves ${chipped ? "as Camera and Motion say" : "naturally"} · ` : "",
-      `${form.seconds} s${clips > 1 ? `, ${clips} clips joined` : ""} · ${form.ratio || shapeOf(form)} · ${busy || cont || empty || clips > 1 ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
-      h("b", {}, about(estimate(form.fast))), cont ? " · continues a clip" : busy ? " · joins the queue" : lowMemory() ? " on this Mac · low-memory mode" : " on this Mac");
+      `${fmt.duration(form.seconds)} · ${form.ratio || shapeOf(form)} · ${busy || cont || empty || clips > 1 ? "" : `${form.width}×${form.height} · `}${form.fast ? "Fast" : "Best"} · `,
+      h("b", {}, about(estimate(form.fast))), ...(cont ? [" · continues a clip"] : busy ? [` · ${busy}`] : lowMemory() ? [" · ", h("span", { class: "nowrap" }, "Low-memory mode")] : [])); // the server is this Mac: no "on this Mac" (r4 #11)
   };
 
   // a segmented control: one tab stop, arrows move, ↩ / Space pick
@@ -278,7 +275,7 @@ export function videoView() {
 
   const startImage = (pickImage) => {
     const zone = dropZone({ label: icon("plus"), value: form.image, onChange: pickImage });
-    zone.setAttribute("aria-label", form.image ? "Start image: click to replace" : "Start image: drop an image or click to choose");
+    zone.setAttribute("aria-label", form.image ? "Start from a photo: click to replace" : "Start from a photo: drop one or click to choose");
     zone.setAttribute("role", "button");
     zone.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === zone) { e.preventDefault(); zone.click(); } };
     const examples = h("div", { class: "start-examples" });
@@ -297,19 +294,19 @@ export function videoView() {
             h("button", { type: "button", class: "link-btn", onclick: () => pickImage(null) }, "Remove"))));
     return h("div", { class: "start-slot" }, zone,
       h("div", { class: "start-side" },
-        chooseLine(form.image ? "Drop another image" : "Drop an image", () => zone.click(), ([n]) => pickImage(n)),
+        chooseLine(form.image ? "Drop another" : "Drop", () => zone.click(), ([n]) => pickImage(n)),
         examples));
   };
 
-  // Camera and Motion without the helper (with it they sit on the Enhance card): one of each, a second click clears it;
+  // Camera and Motion without the helper (with it they sit on the Improve prompt card): Auto first (r4 #21), one of each, a second click goes back to Auto;
   // Generate appends the words to the prompt it sends, the box keeps yours (as Image's Style chips)
   let chipFocus = null; // the chip just clicked: focused again once the rows, filled after the rebuild, are back
   const chipRows = () => {
     const box = h("div", { class: "prompt-chips" });
     api.prompts().then((all) => { box.replaceChildren(...[["camera", "Camera"], ["motion", "Motion"]].filter(([k]) => all.video_chips?.[k]?.length).map(([k, name]) =>
       h("div", { class: "chip-row", role: "group", "aria-label": name }, h("span", { class: "chip-row-label", "aria-hidden": "true" }, name),
-        all.video_chips[k].map((c) => h("button", { type: "button", class: `chip sm${chips[k] === c.value ? " on" : ""}`, "aria-pressed": String(chips[k] === c.value), "data-k": `${k}:${c.value}`,
-          title: `Adds “${c.suffix.slice(2)}”`, onclick: () => { chips[k] = chips[k] === c.value ? null : c.value; chipFocus = `${k}:${c.value}`; build(); } }, c.label)))));
+        [{ value: null, label: "Auto", suffix: "" }, ...all.video_chips[k]].map((c) => h("button", { type: "button", class: `chip sm${chips[k] === c.value ? " on" : ""}`, "aria-pressed": String(chips[k] === c.value), "data-k": `${k}:${c.value}`,
+          title: c.value == null ? "Leave it to your prompt" : `Adds “${c.suffix.slice(2)}”`, onclick: () => { chips[k] = chips[k] === c.value ? null : c.value; chipFocus = `${k}:${c.value}`; build(); } }, c.label)))));
       if (chipFocus) box.querySelector(`[data-k="${CSS.escape(chipFocus)}"]`)?.focus();
       chipFocus = null;
     }, () => {});
@@ -324,7 +321,7 @@ export function videoView() {
     const model = !ready && clipsShown && state.models.find((x) => x.kind === "video");
     const av = form.avatars?.length ? teamNames(form.avatars) : "";
     const prompt = h("textarea", { "data-k": "prompt", "aria-label": "Prompt", placeholder: av ? `Where ${av} ${form.avatars.length > 1 ? "are" : "is"} and what happens: "${form.avatars.length > 1 ? "they walk along the shore at sunset, talking" : "walks along the shore at sunset, waves, wind"}"…` : form.image ? "Optional: what happens in the picture, the camera, sounds. Leave it empty and the photo moves naturally." : "Describe the scene, the motion and the camera. Mention sounds and speech too." }, form.prompt);
-    prompt.oninput = () => { const was = !form.prompt.trim(); form.prompt = prompt.value; if (was !== !form.prompt.trim()) showFoot(); };
+    prompt.oninput = () => { const was = !form.prompt.trim(); form.prompt = prompt.value; if (was !== !form.prompt.trim()) showFoot(); enh.refresh(); };
     prompt.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go.click(); }; // a handler that returns false cancels the key
     const neg = h("input", { type: "text", placeholder: "Things to avoid (optional)", value: form.negative_prompt, "aria-label": "Things to avoid" });
     neg.oninput = () => (form.negative_prompt = neg.value);
@@ -342,28 +339,26 @@ export function videoView() {
       if (form.image === n) build();
     };
     const shapes = [form.image && form.aspect && "Original", ...Object.keys(SIZES)].filter(Boolean);
-    const long = LONG.filter((x) => x > clipMax()), short = [...LENGTHS, ...(clipMax() >= 15 ? [15] : [])]; // 15 s: one clip since 2026-12-06
-    const lengths = short.includes(form.seconds) || long.includes(form.seconds) ? short : [...short, form.seconds].sort((a, b) => a - b); // a reused 7 s clip keeps its length
-    const people = avatarPicker(form, build);
-    const hint = people.querySelector?.(".av-lbl small"); // v14: this screen makes clips, not pictures
-    if (hint) hint.textContent = hint.textContent.replace("every picture", "every clip");
+    const lengths = LENGTHS.includes(form.seconds) ? LENGTHS : [...LENGTHS, form.seconds].sort((a, b) => a - b); // a reused 8 s clip keeps its length
+    const joined = clipsOf(form.seconds, form.fps).length;
+    const people = avatarPicker(form, build, "clip"); // v14, R4 #79: this screen makes clips, not pictures
     body.replaceChildren(...[
       h("header", {}, h("h1", {}, "Video"),
         h("p", { class: "sub" }, av && !form.image ? `${av} in a short clip with sound. A start frame of them in the scene is drawn first (about a minute).` : "Short clips with sound, from a prompt or a start image.")),
       model && (missingTop ??= missingModel({ screen: "Video", model, text: "Your clips stay here. Install the model again to make new ones." })),
       h("div", { class: "vform", inert: !ready, "aria-disabled": String(!ready) },
         ready && modelPicker("video", Object.assign(form, { onModel: build })),
-        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), !setting("prompt_helper") && chipRows(), promptChips("video", form, SIZES, build, { style: false })),
-        h("div", { class: "field" }, h("label", {}, "Start image", h("span", { class: "opt" }, "optional")), startImage(pickImage)),
+        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", {}, "Prompt"), enh.button), withPeople(form, prompt), enh.note, enh.card, !setting("prompt_helper") && chipRows(), promptChips("video", form, SIZES, build, { style: false })),
+        h("div", { class: "field" }, h("label", {}, "Start from a photo", h("span", { class: "opt" }, "optional")), startImage(pickImage)),
         people,
         h("div", { class: "field clip" }, h("label", {}, "Clip"),
           seg("Shape", shapes.map((r) => [r, r, null, r === "Original" ? "The start image's own shape" : null]), form.ratio, (r) => {
             if (r === "Original") original(); else { form.ratio = r; [form.width, form.height] = SIZES[r]; }
             build();
           }),
-          seg("Length", lengths.map((s) => [s, `${s} s`]), form.seconds, (s) => { form.seconds = s; build(); }),
-          long.length > 0 && seg("Long", long.map((s) => [s, s < 60 ? `${s} s` : `${s / 60} min`, null, `${s} s: ${clipsOf(s, form.fps).length} clips, each starting from the last frame of the one before, joined into one video`]),
+          seg("Length", lengths.map((s) => [s, fmt.duration(s), null, clipsOf(s, form.fps).length > 1 ? `${clipsOf(s, form.fps).length} clips, each opening on the last second of the one before, joined into one video` : null]),
             form.seconds, (s) => { form.seconds = s; build(); }),
+          joined > 1 && h("p", { class: "clip-note" }, `Joined from ${joined} clips`),
           seg("Quality", [[false, "Best", approx(estimate(false)), "Draft at half size, upscale, then refine at full size"], [true, "Fast", approx(estimate(true)), "One pass at full size: quicker, a little less detail"]],
             form.fast, (f) => { form.fast = f; build(); })),
         h("details", {}, h("summary", {}, "Advanced: avoid, frame rate, seed"), h("div", {},
@@ -390,7 +385,7 @@ export function videoView() {
   let had = installedVideo().length, helperOn = !!setting("prompt_helper");
   const off = subscribe((w) => {
     if (w === "models" && installedVideo().length !== had) { had = installedVideo().length; build(); }
-    else if (w === "avatars" || (w === "settings" && helperOn !== !!setting("prompt_helper"))) { helperOn = !!setting("prompt_helper"); build(); } // the chips move to or from the Enhance card
+    else if (w === "avatars" || (w === "settings" && helperOn !== !!setting("prompt_helper"))) { helperOn = !!setting("prompt_helper"); build(); } // the chips move to or from the Improve prompt card
     else if (w === "jobs" || w?.finished) { showFoot(); if (!had && hasClips() !== clipsShown) build(); }
   });
   // Continue clip (R2 V4): a frame of the clip becomes the start image at the clip's shape; its prompt comes back,
@@ -409,19 +404,32 @@ export function videoView() {
       box?.select();
     } catch (e) { toast(e.message, true); }
   };
+  // a long video that stopped early (r4 #25): the missing clips, from its last frame, as one new job
+  const rest = (job) => {
+    const p = job.params;
+    if (!(p.kept_clips != null && p.segments > p.kept_clips)) return null;
+    const seconds = Math.round((p.frames - 1) / p.fps) - Math.round(p.duration ?? 0); // duration: the kept video's real length
+    const left = clipsOf(seconds, p.fps).length; // the new job's own plan, not the clips the stopped one missed
+    return { label: `Make the rest · ${left} ${left === 1 ? "clip" : "clips"}`, icon: NEXT, title: `Make the missing ${seconds} s from this video's last frame, with the same prompt and seed`,
+      run: async () => {
+        try {
+          const { name } = await api.frameOf(job.id, 0, "last");
+          const params = Object.fromEntries(Object.entries(p).filter(([k]) => !RETRY_DROP.includes(k) && k !== "shape"));
+          await api.submit("video", job.model, { ...params, image: name, frames: seconds * p.fps + 1 });
+          toast(`Making the rest · ${left} ${left === 1 ? "clip" : "clips"}`);
+        } catch (e) { toast(e.message, true); }
+      } };
+  };
   const clipActions = (job, index, a) => ({
-    buttons: [{ label: "Continue clip", icon: NEXT, title: "Start the next clip from this one's last frame; its prompt comes back for you to change", run: () => continueFrom(job, index, "last") }, a.reuse,
-      a.swap && button("secondary", a.swap.label, { icon: a.swap.icon, title: a.swap.title, onClick: a.swap.run, cls: "bt-squeeze" })], // icon only on a narrow canvas
-    more: () => [
+    buttons: [rest(job) || { label: "Continue clip", icon: NEXT, title: "Start the next clip from this one's last frame; its prompt comes back for you to change", run: () => continueFrom(job, index, "last") }, a.reuse],
+    more: () => [a.large, "-", // the same order as Image and the Gallery (R4 #8); Use in Face Swap lives here, Continue clip only on the bar
       { label: "Use this frame as start image", icon: FRAME, kbd: clock(playhead()), title: "The frame at the playhead becomes the start image", run: () => continueFrom(job, index, playhead()) },
-      { label: "Continue from the last frame", icon: NEXT, run: () => continueFrom(job, index, "last") },
-      "-", { label: "Show in Gallery", icon: TILES, href: "#gallery" }, a.copy, a.finder],
+      a.swap, "-", a.fav, { label: "Show in Gallery", icon: TILES, href: "#gallery" }, a.finder, a.copy],
   });
   const root = studio("video", controls, {
     onReuse: reuse,
     actions: clipActions,
     cleanup: () => { off(); recent.cleanup(); enh.cleanup(); },
-    overlay: enh.card,
     onInput: (p) => {  // a start image from another screen keeps its own shape
       Object.assign(form, { image: p.image, aspect: p.aspect, from: null });
       original();
@@ -429,7 +437,6 @@ export function videoView() {
     },
     look: {
       failed: failedRun,
-      failTile,
       errorNote: stillLoaded,
       bar: (j) => runBar(j, { reuse, remove: removeRun }),
       slim: (j) => (j.kind === "video" ? slimLine(j) : null), // another screen's job keeps the card
@@ -444,7 +451,9 @@ export function videoView() {
       meta: (j) => `▶ ${secondsOf(j.params)} s · ${shapeOf(j.params)}`,
       caption: (j) => [plainPrompt(j.params) || "Video", `${secondsOf(j.params)} s`, shapeOf(j.params), j.params.fast ? "Fast" : "Best", modelName(j.model), since(j)],
       player: true,
-      note: (j) => j.params.long_note ? h("p", { class: "lock-note", role: "note" }, icon("alert"), h("span", {}, j.params.long_note)) : null,
+      // its own line under the caption: "Stopped · 15 s kept (1 of 2 clips) · during clip 2 of 2"
+      note: (j) => j.params.long_note ? h("p", { class: "lock-note", role: "note" }, icon("alert"),
+        h("span", {}, j.params.long_note, /^Stopped\b/.test(j.params.long_note) && j.params.kept_clips != null ? ` · during clip ${j.params.kept_clips + 1} of ${j.params.segments}` : "")) : null,
       stripEmpty: "Your videos will line up here.",
     },
   });
@@ -456,7 +465,7 @@ export function videoView() {
     root.render();
     root.querySelector(".strip .thumb[tabindex='0']")?.focus(); // the button pressed has gone: the keyboard stays in the strip
     const timer = setTimeout(() => { if (removing.delete(job.id)) api.remove(job.id).catch((e) => toast(e.message, true)); }, 8200);
-    toast("Run removed", false, { label: "Undo", run: () => { clearTimeout(timer); removing.delete(job.id); root.render(); } });
+    toast("Moved to the Trash", false, { label: "Undo", run: () => { clearTimeout(timer); removing.delete(job.id); root.render(); } });
   }
   return root;
 }

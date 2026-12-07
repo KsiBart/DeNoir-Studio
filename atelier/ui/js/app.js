@@ -1,7 +1,7 @@
 // Router + the always-visible mini monitor in the sidebar.
 
 import { api, boot, brandName, jobsOf, screenOf, setting, state, subscribe } from "./store.js";
-import { button, failedToast, icon, kindLabel, modelName, waitingCount } from "./kit.js";
+import { button, failedToast, icon, kindLabel, modelName, statusHead, statusText, timeLeft, waitingCount } from "./kit.js";
 import { h, pct, toast } from "./ui.js";
 import { avatarsView } from "./views/avatars.js";
 import { faceswapView } from "./views/faceswap.js";
@@ -65,9 +65,6 @@ function onFinished(job) {
 }
 
 const gig = (bytes) => Math.round(bytes / 2 ** 30);
-const clock = (job) => { const t = ((job.finished || Date.now() / 1000) - (job.started || Date.now() / 1000)) | 0; return `${(t / 60) | 0}:${String(t % 60).padStart(2, "0")}`; };
-// "Image 3 of 8 ready", "step 18/30" -> "3 / 8"; reading the model from disk -> "Loading"
-const step = (job) => /GB/.test(job.stage || "") ? "Loading" : (/(\d+)\s*(?:of|\/)\s*(\d+)/.exec(job.stage || "") || []).slice(1).join(" / ") || job.stage || "Starting";
 
 // Sidebar footer: the job card (what runs, its step and time, how many wait ›) over a 2×2 of mini gauges. Built once
 // and updated in place every second, so keyboard focus and a click in progress survive the ticks.
@@ -101,7 +98,7 @@ function setGauge(el, frac, value, label) {
   el.querySelector(".fill").setAttribute("stroke-dasharray", `${(Math.max(0, Math.min(1, frac)) * ARC).toFixed(1)} 80`);
   el.querySelector("b").textContent = value;
   el.querySelector("span").textContent = label;
-  el.title = el.ariaLabel = `${label.split(" · ")[0]} ${value}${label.includes("·") ? ` of ${label.split(" · ")[1]} G` : ""} · open Monitor`;
+  el.title = el.ariaLabel = `${label.split(" · ")[0]} ${value}${label.includes("·") ? ` ${label.split(" · ")[1]} GB` : ""} · open Monitor`; // "GPU mem 77 GB of 240 GB"
 }
 
 function miniMonitor() {
@@ -116,13 +113,13 @@ function miniMonitor() {
   mm.need.hidden = !mem;
   mm.need.textContent = mem ? `Needs ${Math.max(1, needGb - freeGb || 0)} GB more memory` : "";
   mm.free.hidden = !mem;
-  mm.title.textContent = mem ? `${label(j.kind)} · waiting` : j ? `${label(j.kind)} · ${step(j)}` : "Idle";
-  mm.time.textContent = j ? clock(j) : waiting ? "" : "Queue empty";
+  mm.title.textContent = mem ? `${label(j.kind)} · waiting for memory` : j ? statusHead(j) : "Idle"; // the status line's own words (kit statusText), never "5 / 10"
+  mm.time.textContent = j ? timeLeft(j).replace(/ left$/, "") : waiting ? "" : "Queue empty";
   const home = j ? mm.foot : mm.row; // idle: "n waiting ›" moves up beside "Idle"
   if (mm.waiting.parentNode !== home) home.append(mm.waiting); // only on a change: moving it every tick would drop its focus
   mm.foot.hidden = !j;
   mm.top.href = j ? `#${screenOf(j.kind)}` : "#monitor";
-  mm.top.title = j ? j.params.prompt || "" : "Open Monitor";
+  mm.top.title = j ? [statusText(j), j.params.prompt].filter(Boolean).join("\n") : "Open Monitor";
   mm.bar.hidden = !j || mem;
   mm.fill.style.width = j ? pct(j.progress) : "0";
   mm.model.textContent = j ? modelName(j.model) + (running.length > 1 ? ` · +${running.length - 1} running` : "") : "";
@@ -131,8 +128,8 @@ function miniMonitor() {
   mm.waiting.title = "Open the queue: reorder or stop jobs";
   if (!s) return;
   setGauge(mm.g.gpu, (s.gpu_util ?? 0) / 100, `${s.gpu_util ?? 0}%`, "GPU");
-  setGauge(mm.g.vram, (s.gpu_mem_used ?? 0) / s.gpu_limit, `${gig(s.gpu_mem_used ?? 0)} G`, `GPU mem · ${gig(s.gpu_limit)}`);
-  setGauge(mm.g.ram, s.ram_used / s.ram_total, `${gig(s.ram_used)} G`, `RAM · ${gig(s.ram_total)}`);
+  setGauge(mm.g.vram, (s.gpu_mem_used ?? 0) / s.gpu_limit, `${gig(s.gpu_mem_used ?? 0)} GB`, `GPU mem · of ${gig(s.gpu_limit)}`); // "77 GB · of 240" (R4 #39)
+  setGauge(mm.g.ram, s.ram_used / s.ram_total, `${gig(s.ram_used)} GB`, `RAM · of ${gig(s.ram_total)}`);
   setGauge(mm.g.cpu, (s.cpu_percent ?? 0) / 100, `${Math.round(s.cpu_percent ?? 0)}%`, "CPU");
 }
 

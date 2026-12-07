@@ -26,7 +26,6 @@ const PICTURES = [["qwen-image-2.1", "Image"], ["birefnet", "Remove background"]
 
 const thumb = (id, cls = "mdl-thumb") => h("img", { class: cls, src: `assets/models/${id}.jpg`, alt: "", loading: "lazy" });
 const openUrl = (url) => h("a", { href: url, target: "_blank", rel: "noopener" }).click();
-const ago = (t) => { const s = Date.now() / 1000 - t; return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 const minutes = (bytes, bps) => { const m = bytes / bps / 60; return m < 1.5 ? "about a minute" : m < 90 ? `about ${Math.round(m)} min` : `about ${Math.round(m / 60)} h`; };
 
 // Jobs that need a model: its own, or the image model an avatar step draws with
@@ -48,7 +47,7 @@ function inMemory(m) {
   const e = (state.system?.engines || []).find((x) => x.name === m.engine);
   return e && heldModel(e.name)?.model === m.id ? e : null;
 }
-const memGb = (b) => `${b >= 10 * 2 ** 30 ? Math.round(b / 2 ** 30) : (b / 2 ** 30).toFixed(1)} GB`; // binary, as Monitor counts memory
+const memGb = (b) => fmt.bytes(b, { memory: true }); // binary, as Monitor counts memory
 
 // Download speed: measured from the progress polls (remembered for the next estimate), else a typical 40 MB/s
 const speeds = new Map(); // model id -> {t, done, bps}
@@ -67,7 +66,6 @@ function measure(m) {
 }
 
 // ---- downloads you can follow from anywhere (the sidebar card, the Models ring, the "<Model> is ready" toast) ----
-const batch = new Set(); // models downloading since the last time nothing downloaded: "Installing 3 · 40 of 49.9 GB"
 const ready = new Map(); // model id -> when it landed while the app was open: "Ready" on its row for 10 min
 const starterIds = new Set(); // picked in the first-run starter: "Ready · you came from the essentials"
 const READY_FOR = 600;
@@ -82,7 +80,7 @@ subscribe((w) => {
   if (w !== "models") return;
   const was = before;
   before = new Map(state.models.map((m) => [m.id, m.status.state]));
-  for (const m of state.models) if (m.status.state === "downloading") { measure(m); batch.add(m.id); } else speeds.delete(m.id);
+  for (const m of state.models) if (m.status.state === "downloading") measure(m); else speeds.delete(m.id);
   if (!was) return; // the first list after launch: nothing landed just now
   for (const m of state.models) {
     if (m.status.state !== "installed" || !["downloading", "paused"].includes(was.get(m.id))) continue;
@@ -92,7 +90,6 @@ subscribe((w) => {
       h("span", {}, h("b", {}, `${m.name} is ready.`), " ", h("span", { class: "muted" }, `You can ${what} now${others > 1 ? "; the others keep downloading" : others ? "; the other one keeps downloading" : ""}.`))),
       false, SCREEN_NAME[screen] ? { label: `Open ${SCREEN_NAME[screen]}`, run: () => (location.hash = screen) } : null);
   }
-  if (!state.models.some((m) => ["downloading", "paused"].includes(m.status.state))) batch.clear();
 });
 
 // The whole set in one line: what the sidebar card and the drive bar show. null when nothing downloads or waits paused.
@@ -101,10 +98,9 @@ export function downloads() {
   if (!now.length && !paused.length) return null;
   const sum = (list, f) => list.reduce((a, m) => a + f(m), 0);
   const size = (m) => m.status.total || m.size_gb * 1e9;
-  const set = state.models.filter((m) => batch.has(m.id) || m.status.state === "paused");
+  // one value for the sidebar card and the Models header, of the downloads still going: a finished one drops out (R4 #49)
   const done = sum(now, (m) => m.status.done || 0), total = sum(now, size), bps = sum(now, (m) => speeds.get(m.id)?.bps || 0);
-  return { n: now.length, paused: paused.length, frac: total ? done / total : 0, left: bps && total ? `${minutes(total - done, bps)} left` : "",
-    setN: set.length, setDone: sum(set, (m) => (m.status.state === "installed" ? size(m) : m.status.done || 0)), setTotal: sum(set, size) };
+  return { n: now.length, paused: paused.length, frac: total ? done / total : 0, done, total, left: bps && total ? `${minutes(total - done, bps)} left` : "" };
 }
 
 // What failed, in words, with the way out
@@ -136,7 +132,8 @@ export function modelsView() {
   const checked = new Set(ESSENTIALS.filter((e) => e[2]).map((e) => e[0]));
 
   const checkNote = h("span", { class: "mdl-checked", role: "status" });
-  const checkBtn = button("secondary", "Check for updates", { icon: ICON.refresh, onClick: async () => {
+  // About's button checks the app; this one the models (R4 #91)
+  const checkBtn = button("secondary", "Check for model updates", { icon: ICON.refresh, onClick: async () => {
     checking = true; checkBtn.disabled = true; renderCheck();
     try { await api.checkUpdates(); } catch (e) { toast(e.message, true); }
     checking = false; checkBtn.disabled = false; renderCheck();
@@ -150,7 +147,7 @@ export function modelsView() {
     if (!u?.checked) return (checkNote.textContent = "");
     const n = Object.keys(u.models || {}).length, news = u.new?.length || 0;
     const found = n ? `${n} ${n === 1 ? "update" : "updates"} ready` : news ? `${news} new from publishers` : u.errors?.length ? "couldn't reach every publisher" : "all up to date";
-    checkNote.textContent = `Checked ${ago(u.checked)} · ${found}`;
+    checkNote.textContent = `Checked ${fmt.date(u.checked)} · ${found}`;
   }
 
   const installed = () => state.models.filter((m) => m.status.state === "installed");
@@ -169,7 +166,7 @@ export function modelsView() {
     const all = disk ? used + fetched + disk.free : 0; // empty until the drive is known: never a "full" bar on first paint
     return h("section", { class: "mdl-disk", "aria-label": "On this Mac" },
       h("b", {}, "On this Mac"),
-      h("span", { class: "mdl-muted" }, dl ? (dl.n ? `Installing ${dl.setN} · ${gbs(dl.setDone)} of ${gbs(dl.setTotal)} GB${dl.left ? ` · ${dl.left}` : ""}` : `${dl.paused} paused · ${inst.length} installed`) : `${inst.length} installed · ${gbs(used)} GB`),
+      h("span", { class: "mdl-muted" }, dl ? (dl.n ? `Installing ${dl.n} · ${Math.round(dl.frac * 100)}% · ${gbs(dl.done)} of ${gbs(dl.total)} GB${dl.left ? ` · ${dl.left}` : ""}` : `${dl.paused} paused · ${inst.length} installed`) : `${inst.length} installed · ${gbs(used)} GB`),
       h("div", { class: "bar mdl-diskbar", role: "img", "aria-label": disk ? `Models use ${gbs(used)} GB, ${gbs(disk.free)} GB free` : "Models drive" },
         h("i", { style: `width:${all ? (used / all) * 100 : 0}%` }), fetched > 0 && all > 0 && h("i", { class: "going", style: `width:${(fetched / all) * 100}%` })),
       h("span", { class: "mdl-muted" }, disk ? `Models folder · ${disk.volume} · ${gbs(disk.free)} GB free` : ""),
@@ -194,12 +191,12 @@ export function modelsView() {
       bar = h("div", { class: "bar mdl-progress", role: "progressbar", "aria-label": `${m.name} download`, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(frac * 100) }, h("i", { style: `width:${frac * 100}%` }));
       detail = s.stage || [doneOf, bps && `${(bps / 1e6).toFixed(0)} MB/s`, bps && s.total && `${minutes(s.total - s.done, bps)} left`].filter(Boolean).join(" · ");
       if (m.repo) acts = [button("secondary", "Pause", { onClick: () => run(api.pauseModel(m.id)) }),
-        button("quiet", "Cancel download", { onClick: () => run(api.cancelModel(m.id)) })];
+        button("quiet", "Stop download", { icon: "stop", title: "Stop and delete what was downloaded", onClick: () => run(api.cancelModel(m.id)) })]; // Cancel only closes dialogs (R2)
     } else if (st === "paused") {
       status = pill("paused", { tone: "neutral", label: s.total ? `Paused ${Math.round(frac * 100)}%` : "Paused" });
       bar = h("div", { class: "bar mdl-progress paused", "aria-hidden": "true" }, h("i", { style: `width:${frac * 100}%` }));
       detail = `${doneOf} downloaded · resume any time`;
-      acts = [button("secondary", "Resume", { onClick: install }), button("quiet", "Cancel download", { onClick: () => run(api.cancelModel(m.id)) })];
+      acts = [button("secondary", "Resume", { onClick: install }), button("quiet", "Stop download", { icon: "stop", title: "Stop and delete what was downloaded", onClick: () => run(api.cancelModel(m.id)) })];
     } else if (st === "gated") {
       status = pill("gated", { tone: "warn", label: "Needs access" });
       detail = h("span", { class: "mdl-steps" }, h("span", {}, "1 · Accept the licence on Hugging Face"), h("span", {}, "2 · Sign in once in Settings › Network"));

@@ -1,0 +1,122 @@
+{
+ "name": "before60",
+ "frames": 1441,
+ "clips": [
+  361,
+  361,
+  361,
+  361
+ ],
+ "lap": 1,
+ "per_clip": [
+  {
+   "saturation": 18.7,
+   "contrast": 34.6,
+   "luma": 63.3,
+   "rgb": [
+    163,
+    162,
+    162
+   ],
+   "face_sim": 0.629,
+   "face_found": "5/5",
+   "lufs": -34.1,
+   "flatness": 0.004,
+   "tonal_peak_db": 16.8,
+   "seconds": [
+    0.0,
+    15.04
+   ],
+   "speech_words": 2,
+   "speech_text": "Thank you.",
+   "whisper_all": "Thank you."
+  },
+  {
+   "saturation": 18.3,
+   "contrast": 34.8,
+   "luma": 63.7,
+   "rgb": [
+    166,
+    162,
+    162
+   ],
+   "face_sim": 0.521,
+   "face_found": "5/5",
+   "lufs": -27.6,
+   "flatness": 0.001,
+   "tonal_peak_db": 17.7,
+   "seconds": [
+    15.04,
+    30.04
+   ],
+   "speech_words": 0,
+   "speech_text": "",
+   "whisper_all": ""
+  },
+  {
+   "saturation": 18.6,
+   "contrast": 35.0,
+   "luma": 63.2,
+   "rgb": [
+    165,
+    161,
+    161
+   ],
+   "face_sim": 0.461,
+   "face_found": "5/5",
+   "lufs": -19.5,
+   "flatness": 0.0,
+   "tonal_peak_db": 18.2,
+   "seconds": [
+    30.04,
+    45.04
+   ],
+   "speech_words": 1,
+   "speech_text": "so",
+   "whisper_all": "so"
+  },
+  {
+   "saturation": 19.2,
+   "contrast": 35.0,
+   "luma": 62.5,
+   "rgb": [
+    163,
+    158,
+    159
+   ],
+   "face_sim": 0.401,
+   "face_found": "5/5",
+   "lufs": -14.6,
+   "flatness": 0.0,
+   "tonal_peak_db": 18.1,
+   "seconds": [
+    45.04,
+    60.04
+   ],
+   "speech_words": 2,
+   "speech_text": "Thank you.",
+   "whisper_all": "Thank you."
+  }
+ ],
+ "seams": [
+  {
+   "frame": 361,
+   "jump": 1.59,
+   "nearby_median": 0.57,
+   "ratio": 2.81
+  },
+  {
+   "frame": 721,
+   "jump": 1.7,
+   "nearby_median": 0.79,
+   "ratio": 2.17
+  },
+  {
+   "frame": 1081,
+   "jump": 1.81,
+   "nearby_median": 0.98,
+   "ratio": 1.85
+  }
+ ],
+ "whisper_rc": 0
+}
