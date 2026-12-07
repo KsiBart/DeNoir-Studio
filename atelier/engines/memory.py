@@ -192,30 +192,30 @@ CONDITION_S = 7  # a long video's later clips also carry the previous clip's las
 # over an unconditioned one; at 10.7 s ~4 GB over)
 
 
-def clip_cap(model) -> float:
+def clip_cap(model, later: bool = True) -> float:
     """The longest single clip on this Mac: model.clip_seconds, or fewer whole seconds (not below the 5 s its peaks
-    were measured at) where the low-memory plan that clip runs with grows past what a job may hold (usable), counted
-    as a long video's later clip (CONDITION_S). A longer video is then joined from more, shorter clips
-    (long_video.plan); GET /api/models reports this value.
-    shortcut: every clip is counted as a later clip, so on 16 GB a single 6-11 s clip (which fits) is joined from 5 s
-    clips too; give is_long its own unconditioned cap if that costs too much time there."""
+    were measured at) where the low-memory plan that clip runs with grows past what a job may hold (usable).
+    later=True (long_video.plan, GET /api/models clip_seconds): counted as a long video's later clip (CONDITION_S), the
+    length a longer video is joined from. later=False (long_video.is_long): a video on its own, one clip up to this
+    (16 GB: 11 s; it only becomes joined clips above it, and those are then clip_cap(model) long)."""
     longest = model.clip_seconds
     plan = low_plan(model, seconds=longest) if longest else None
-    gb = lambda s: plan_gb(model, plan, seconds=s + CONDITION_S)  # noqa: E731
+    gb = lambda s: plan_gb(model, plan, seconds=s + (CONDITION_S if later else 0))  # noqa: E731
     while plan and longest > 5 and gb(longest) * GB > usable() and gb(longest - 1) < gb(longest):  # only where shorter helps
         longest -= 1
     return longest
 
 
-def need(model, megapixels: float = 0, seconds: float = 0) -> int:
+def need(model, megapixels: float = 0, seconds: float = 0, later: bool = False) -> int:
     """Bytes a job of `model` needs free before its model loads: its measured peak, plus model.gb_per_mp for each
-    output megapixel above the first (upscale, text to image), or the same for its low-memory plan; rounded up to
+    output megapixel above the first (upscale, text to image), or the same for its low-memory plan (a long video's
+    later clip, `later`: as a clip CONDITION_S longer); rounded up to
     whole GB and capped at what a quiet Mac has (half the RAM minus the reserve; below 64 GB, the RAM minus twice the
     reserve, else a 24 GB Mac could never wait for its 13 GB)."""
     total = psutil.virtual_memory().total
     gb = full_need(model, megapixels, seconds)
     if plan := low_plan(model, megapixels, seconds=seconds):
-        gb = plan_gb(model, plan, megapixels, seconds)
+        gb = plan_gb(model, plan, megapixels, seconds + (CONDITION_S if later else 0))
     cap = total // 2 - RESERVE if total >= 64 * GB else total - 2 * RESERVE
     return max(0, min(math.ceil(gb) * GB, cap))
 

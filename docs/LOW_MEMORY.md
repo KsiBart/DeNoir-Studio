@@ -46,7 +46,7 @@ Plus a tiled VAE decode for images (the 1 MP decode took ~7 GB more in one piece
 | Model | Plans (best first) | Picked on 24 GB | 16 GB |
 |---|---|---|---|
 | Qwen-Image 2.1, Turbo | `q8` (text encoder streamed, transformer 8-bit) · `stream` (both streamed, bf16) | q8; edits stream | stream |
-| LTX-2.5 | `mlx-q8` (since 2026-12-07, [MLX_VIDEO.md](MLX_VIDEO.md): MLX text encoder, 8-bit transformer streamed from files prepared on first use, MLX decode; 7 GB at 5 s + 0.6 GB/s) · `stream` (torch: text encoder, connectors, transformer streamed; only where MLX can't start) | mlx-q8 (15–16.7 GB; clips up to 13 s) | mlx-q8 (9.9–10.9 GB at 5 s; clips of 5 s, longer videos joined, later clips 11 GB) |
+| LTX-2.5 | `mlx-q8` (since 2026-12-07, [MLX_VIDEO.md](MLX_VIDEO.md): MLX text encoder, 8-bit transformer streamed from files prepared on first use, MLX decode; 7 GB at 5 s + 0.6 GB/s) · `stream` (torch: text encoder, connectors, transformer streamed; only where MLX can't start) | mlx-q8 (15–16.7 GB; one clip up to 15 s, a longer video joins clips of up to 13 s) | mlx-q8 (9.9–10.9 GB at 5 s; one clip up to 11 s, a longer video joins 5 s clips, later clips 11 GB) |
 | SeedVR2 7B | `q8` · `q4` (8- / 4-bit, 1 GB cache) | q4 | q4 (13 GB: over the 10.7 GB working set) |
 | BiRefNet, FaceFusion | none needed (10 GB and 4 GB peaks fit 24 GB) | full | full (BiRefNet at the edge) |
 
@@ -154,7 +154,8 @@ BiRefNet (10 GB at 1024², fp32) and FaceFusion (4 GB) fit a 24 GB Mac as they a
 
 - **LTX-2.5 on a 16 GB Mac** with the torch plan: ~12 GB of GPU memory at the refine stage and 18 GB in all.
   Solved by the MLX plan (2026-12-07, [MLX_VIDEO.md](MLX_VIDEO.md) "Step 2 · wiring"): 9.9–10.9 GB at 5 s, clips
-  capped at 5 s on 16 GB (`memory.clip_cap`), so a longer video there joins ~5 s clips (later clips 11 GB: at the edge).
+  up to 11 s as one clip on 16 GB (10.2 GB at 11 s); above that a video joins ~5 s clips (`memory.clip_cap`: later
+  clips carry the previous second, 11 GB: at the edge).
 - **The memory wait on 24 GB.** A quiet 24 GB Mac has ~12 GB free after the reserve, so `need` is capped there
   while the plans peak at 13.6–18 GB: the job starts with 12 GB free and macOS gives the rest by dropping file
   cache. Edits' extra 3 GB is used to pick the plan, not in the wait (`low_plan` docstring).

@@ -71,7 +71,8 @@ def plan(frames: int, fps: float, clip_seconds: float) -> list[int]:
 
 
 def is_long(model, params: dict) -> bool:
-    return bool(model.clip_seconds) and len(plan(int(params.get("frames") or 0), float(params.get("fps") or 24), clip_cap(model))) > 1
+    # unconditioned: a single clip carries no tail, so on 16 GB 6-11 s stays one clip (run() then joins clip_cap clips)
+    return bool(model.clip_seconds) and len(plan(int(params.get("frames") or 0), float(params.get("fps") or 24), clip_cap(model, later=False))) > 1
 
 
 def run(job, model, params: dict, clip, progress) -> list[Path]:

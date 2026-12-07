@@ -19,11 +19,12 @@ const original = () => { form.ratio = "Original"; [form.width, form.height] = fi
 const BASE = 121 * 1280 * 704, DEFAULT_SECONDS = { best: 360, fast: 120 }; // 5 s at 16:9 on an M3 Ultra, before any run
 const videoModel = () => state.models.find((m) => m.kind === "video" && m.status.state === "installed");
 const lowMemory = () => !!videoModel()?.low_memory; // docs/LOW_MEMORY.md
-const clipMax = () => videoModel()?.clip_seconds || 10; // the longest single clip
-// frames of each clip a length is made of: long_video.plan on the server, kept in step
+const clipMax = () => videoModel()?.clip_seconds || 10; // the longest clip of a joined video
+const singleMax = () => videoModel()?.single_clip_seconds || clipMax(); // up to this a video is one clip (16 GB Macs: longer than clipMax)
+// frames of each clip a length is made of: long_video.is_long and plan on the server, kept in step
 const clipsOf = (seconds, fps) => {
   const frames = seconds * fps + 1, longest = Math.floor((clipMax() * fps) / 8) * 8 + 1;
-  if (frames <= longest) return [frames];
+  if (frames <= Math.max(longest, Math.floor((singleMax() * fps) / 8) * 8 + 1)) return [frames];
   const lap = Math.max(1, Math.round(fps / 8)) * 8 + 1; // each clip opens on the last second of the one before
   const n = Math.ceil((frames - lap) / (longest - lap));
   const k = Math.round((frames - n + (n - 1) * lap) / 8); // 8-frame steps over all clips

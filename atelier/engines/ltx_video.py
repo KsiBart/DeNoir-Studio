@@ -188,13 +188,27 @@ class Engine:
             crashlog.log.warning("the MLX video engine could not start; low-memory video uses the slower torch path", exc_info=True)
             progress(0, FALLBACK)
             return None
+        from ..jobs import Cancelled  # jobs imports the engines
+
         snapshot = _snapshot(model.repo)
-        self._folders, start = [], 0.0
-        for part, share in zip((prequant.TRANSFORMER, prequant.TEXT), PREPARE):
-            self._folders.append(prequant.ensure(snapshot, QUANT, part=part, log=crashlog.log.info, progress=lambda f, stage, a=start, b=share:
-                                                 progress(0, f"{stage} · {round((a + f * b) * 100)}%")))
-            start += share
-        return snapshot, *self._mlx_pipes(snapshot)
+        if self._t2v is not None:  # a torch full pipeline (Low-memory mode just turned On): its memory goes before the writes
+            self.unload()
+        try:
+            self._folders, start = [], 0.0
+            for part, share in zip((prequant.TRANSFORMER, prequant.TEXT), PREPARE):
+                self._folders.append(prequant.ensure(snapshot, QUANT, part=part, log=crashlog.log.info, progress=lambda f, stage, a=start, b=share:
+                                                     progress(0, f"{stage} · {round((a + f * b) * 100)}%")))
+                start += share
+            return snapshot, *self._mlx_pipes(snapshot)
+        except Cancelled:
+            raise
+        except prequant.NoSpace:  # this job only: the next one tries again once there is room
+            crashlog.log.warning("no room for the MLX video files; this video uses the slower torch path", exc_info=True)
+        except Exception:  # noqa: BLE001  (e.g. a diffusers update the weightless pipelines no longer fit)
+            memory.MLX_VIDEO = False
+            crashlog.log.warning("the MLX video engine could not start; low-memory video uses the slower torch path", exc_info=True)
+        progress(0, FALLBACK)
+        return None
 
     def run(self, job, model, progress):
         p, d = job.params, model.defaults
@@ -306,27 +320,28 @@ class Engine:
         before = _footprint()
         enc = text.encode(snapshot, [video_prompt(p.get("prompt"))], QUANT, self._folders[1],
                           log=lambda _: progress(0, "Loading model · reading the prompt"))
-        _settle(before)  # macOS takes freed Metal memory back ~3 s later: the transformer must not load on top of it
-        progress(0, "Loading model")
-        pipe.connectors.forward = lambda *a, **k: (enc["video"], enc["audio"], enc["mask"])
-        shared |= dict(prompt_embeds=enc["video"], prompt_attention_mask=enc["mask"])  # placeholders: the stand-in above ignores them
-        # 2. the transformer: as many blocks resident as the budget holds beside the activations, the rest read per step
-        budget = memory.cap_mlx() or memory.usable()
-        cap_torch()
-        folder = self._folders[0]
-        seconds = (frames - 1) / fps
-        seconds += memory.CONDITION_S if p.get("tail") else 0  # a long video's later clip also carries the previous second
-        act = (ACTIVATIONS_GB[0] + ACTIVATIONS_GB[1] * max(0.0, seconds - 5)) * width * height / (1280 * 704) * GB
-        layers = len(list(folder.glob("block*.safetensors")))
-        resident = blocks.resident_for(budget, _footprint() + (folder / "top.safetensors").stat().st_size, int(act),
-                                       (folder / "block00.safetensors").stat().st_size, layers)
-        crashlog.log.info("video on MLX: %d of %d blocks resident, budget %.1f GB, activations %.1f GB", resident, layers, budget / GB, act / GB)
-        previous = mx.set_cache_limit(1 * GB)  # freed streamed blocks must not pile up in MLX's cache
-        streamer = blocks.Streamer(snapshot, folder, QUANT, resident)
-        if resident:
-            mx.set_wired_limit(min(streamer.resident_bytes() + 2 * GB, budget))
-        T.install(pipe.transformer, T.TorchShim(streamer.model, streamer.provider, streamer.after))
-        try:
+        streamer, previous = None, None
+        try:  # from here the stand-in, the limits and the prompt are undone however the clip ends
+            _settle(before)  # macOS takes freed Metal memory back ~3 s later: the transformer must not load on top of it
+            progress(0, "Loading model")
+            pipe.connectors.forward = lambda *a, **k: (enc["video"], enc["audio"], enc["mask"])
+            shared |= dict(prompt_embeds=enc["video"], prompt_attention_mask=enc["mask"])  # placeholders: the stand-in above ignores them
+            # 2. the transformer: as many blocks resident as the budget holds beside the activations, the rest read per step
+            budget = memory.cap_mlx() or memory.usable()
+            cap_torch()
+            folder = self._folders[0]
+            seconds = (frames - 1) / fps
+            seconds += memory.CONDITION_S if p.get("tail") else 0  # a long video's later clip also carries the previous second
+            act = (ACTIVATIONS_GB[0] + ACTIVATIONS_GB[1] * max(0.0, seconds - 5)) * width * height / (1280 * 704) * GB
+            layers = len(list(folder.glob("block*.safetensors")))
+            resident = blocks.resident_for(budget, _footprint() + (folder / "top.safetensors").stat().st_size, int(act),
+                                           (folder / "block00.safetensors").stat().st_size, layers)
+            crashlog.log.info("video on MLX: %d of %d blocks resident, budget %.1f GB, activations %.1f GB", resident, layers, budget / GB, act / GB)
+            previous = mx.set_cache_limit(1 * GB)  # freed streamed blocks must not pile up in MLX's cache
+            streamer = blocks.Streamer(snapshot, folder, QUANT, resident)
+            if resident:
+                mx.set_wired_limit(min(streamer.resident_bytes() + 2 * GB, budget))
+            T.install(pipe.transformer, T.TorchShim(streamer.model, streamer.provider, streamer.after))
             if fast:
                 latents, audio = pipe(width=width, height=height, sigmas=DISTILLED_SIGMA_VALUES, output_type="latent",
                                       callback_on_step_end=on_step("", len(DISTILLED_SIGMA_VALUES)), **shared)
@@ -354,7 +369,8 @@ class Engine:
             shared.pop("prompt_embeds", None)
             shared.pop("prompt_attention_mask", None)
             mx.set_wired_limit(0)
-            mx.set_cache_limit(previous)
+            if previous is not None:
+                mx.set_cache_limit(previous)
             mx.clear_cache()
             empty_torch_cache()
         # 3. sound first (small), then the picture a few frames at a time straight into the MP4
@@ -373,9 +389,7 @@ class Engine:
                 sent += len(chunk)
                 progress(0.85 + 0.14 * sent / frames, f"Decoding video · {sent * 100 // frames}%")  # Cancel stops here
                 if keep:  # the last `keep` frames, for the next clip of a long video
-                    tail.append(chunk)
-                    while sum(map(len, tail)) - len(tail[0]) >= keep:
-                        tail.popleft()
+                    _keep_last(tail, chunk, keep)
                 yield chunk
 
         out = output_path(job, "mp4")
@@ -410,7 +424,7 @@ class Engine:
 
 
 NO_MEMORY = "Not enough memory for this video. Try fewer seconds, a smaller shape, or Fast mode."
-FALLBACK = "Loading model · low-memory mode (the faster engine could not start, using the slower one)"
+FALLBACK = "Loading model · using the slower low-memory engine"
 
 
 def _on_mps(cls):
@@ -457,6 +471,14 @@ def _tail(job, pipe, sound, frames, n_frames: int, fps: float) -> Path:
     with open(tail, "wb") as f:
         np.savez(f, frames=frames, audio=sound.last[:, round((n_frames - len(frames)) / fps * per_s):].float().cpu().numpy())
     return tail
+
+
+def _keep_last(tail: collections.deque, chunk, keep: int) -> None:
+    """Add a decoded chunk to `tail` and drop the oldest chunks the last `keep` frames no longer reach: torch.cat(tail)[-keep:]
+    is then the stream's last `keep` frames, holding only a chunk or two in memory."""
+    tail.append(chunk)
+    while sum(map(len, tail)) - len(tail[0]) >= keep:
+        tail.popleft()
 
 
 def _sound_mlx(snapshot: Path, latents) -> tuple:
@@ -516,11 +538,13 @@ def draft_preview_mlx(job, snapshot: Path, latents) -> None:
         from .mlx_video import decode
 
         dec = decode.load_video_decoder(snapshot / "vae")
-        buf = io.BytesIO()
-        Image.fromarray(decode.first_frame(dec, latents)).save(buf, "JPEG", quality=82)
-        PREVIEWS[job.id] = buf.getvalue()
-        del dec
-        mx.clear_cache()
+        try:
+            buf = io.BytesIO()
+            Image.fromarray(decode.first_frame(dec, latents)).save(buf, "JPEG", quality=82)
+            PREVIEWS[job.id] = buf.getvalue()
+        finally:  # the decoder's memory goes back before the refine stage, also when the preview fails
+            del dec
+            mx.clear_cache()
     except Exception:  # noqa: BLE001
         crashlog.log.warning("video draft preview failed", exc_info=True)
 

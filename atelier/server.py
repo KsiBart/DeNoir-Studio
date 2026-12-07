@@ -24,7 +24,8 @@ REST
                                      Video with params.image: prompt optional (empty: the photo moves naturally;
                                      Camera / Motion chip words alone are the prompt). Video length: params.frames
                                      (seconds × fps + 1, up to 90 s) and params.fps (8-60). Longer than the model's
-                                     clip_seconds (GET /api/models): one job of joined clips (long_video.py), stage
+                                     single_clip_seconds (GET /api/models): one job of joined clips of up to its
+                                     clip_seconds (long_video.py), stage
                                      "Clip n of m · …", params.segments = m; Stop or a failed clip keeps the clips
                                      made so far as the result, with params.long_note saying so
   GET    /api/jobs/{id}?wait=SECONDS one job plus "files" (absolute output paths); waits up to SECONDS for it to finish

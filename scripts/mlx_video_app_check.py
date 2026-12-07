@@ -130,6 +130,7 @@ params = {"prompt": prompt, "frames": int(round(seconds * 24)) + 1, "fps": 24, "
           "fast": a.fast} | ({"image": image} if image else {})
 job = jobs.Job(kind="video", model=model.id, params=params)
 result["plan"] = memory.low_plan(model, seconds=a.seconds)
+result["is_long"] = long_video.is_long(model, params)  # what the queue decides: joined clips or one
 result["need_gb"] = round(memory.need(model, seconds=min(seconds, memory.clip_cap(model))) / GB, 1)
 engine = ltx_video.Engine()
 m.mark("import")

@@ -26,6 +26,10 @@ MANIFEST = "manifest.json"
 STAGE = "Preparing the video model for this Mac (first time only)"
 
 
+class NoSpace(RuntimeError):
+    """The models drive is too full for the files (a sentence for people)."""
+
+
 def bits(quant: str, layers: int) -> dict:
     """Bits per block and for the top level (16 = bf16), read off transformer.predicate (what export applies)."""
     from mlx import nn
@@ -62,6 +66,7 @@ TEXT = Part("ltx-2.5-text-encoder", "text_encoder", "layer", False, ("q8", "q4")
             lambda c: c["text_config"]["num_hidden_layers"],
             lambda quant, layers: {"blocks": [{"q8": 8, "q4": 4}[quant]] * layers},  # text.predicate: every Linear
             "text:export")
+MODEL_PARTS = {"ltx-2.5": (TRANSFORMER, TEXT)}  # models.prepared: the folders each catalog model's files are written to
 
 
 def default_root() -> Path:
@@ -147,7 +152,7 @@ def ensure(snapshot: Path, quant: str = "q8", root: Path | None = None, name: st
     need = int(sum(f.stat().st_size for f in _sources(snapshot, part)) * part.size[quant]) + MARGIN
     free = shutil.disk_usage(root).free
     if free < need:
-        raise RuntimeError(f"Preparing the video model needs {need / GB:.0f} GB free on the models drive and "
+        raise NoSpace(f"Preparing the video model needs {need / GB:.0f} GB free on the models drive and "
                            f"{free / GB:.0f} GB are free. Free some space, or choose another models folder in Settings.")
     partial = root / f".{dest.name}.partial"
     t0 = time.monotonic()

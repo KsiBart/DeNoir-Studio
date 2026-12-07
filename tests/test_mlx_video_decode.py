@@ -76,6 +76,13 @@ def test_video_decoder_tiled_matches_diffusers(tmp_path):
     want = ((want[0] / 2 + 0.5).clamp(0, 1) * 255).round().to(torch.uint8).permute(1, 2, 3, 0).numpy()
     got = torch.cat(list(D.decode_video(dec, small))).numpy()
     assert got.shape == want.shape == (9, 96, 128, 3) and np.abs(got.astype(int) - want.astype(int)).max() <= 1
+    vae.disable_tiling()  # the draft preview: the first latent frame alone, in one piece (tiles blend 512 px seams)
+    with torch.no_grad():
+        want = vae.decode(z[:, :, :1], return_dict=False)[0]
+    want = ((want[0, :, 0] / 2 + 0.5).clamp(0, 1) * 255).round().to(torch.uint8).permute(1, 2, 0).numpy()
+    got = D.first_frame(dec, z)
+    assert got.dtype == np.uint8 and got.shape == want.shape == (192, 640, 3)
+    assert np.abs(got.astype(int) - want.astype(int)).max() <= 1
 
 
 def test_audio_decoder_and_vocoder_match_diffusers(tmp_path):

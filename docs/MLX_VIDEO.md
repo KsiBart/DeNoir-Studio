@@ -499,7 +499,7 @@ run read cold took 22–32 s from the USB models drive.
 
 The MLX parts are now the app's low-memory video engine. Code: `engines/ltx_video.py` (`_mlx_start`, `_mlx_pipes`,
 `_clip_mlx`, `draft_preview_mlx`), `engines/memory.py` (`plan_gb`, `mlx_video_ok`, `clip_cap`, `CONDITION_S`),
-`models.py` (LTX-2.5's `low_plans`, `prepared`), `long_video.py` (clips follow `clip_cap`),
+`models.py` (LTX-2.5's `low_plans`, `prepared`), `long_video.py` (clips follow `clip_cap`; `is_long` its unconditioned `clip_cap(later=False)`),
 `decode.first_frame`; tests `tests/test_video_plans.py` (+ updated `test_low_memory.py`); measured with
 `scripts/mlx_video_app_check.py` (the real `Engine.run` / `long_video.run` on a simulated 16 / 24 GB Mac).
 
@@ -510,7 +510,8 @@ The MLX parts are now the app's low-memory video engine. Code: `engines/ltx_vide
 | Low-memory mode Auto, the torch full path fits (`full_need` ≤ `memory.usable`: 128 GB+ for 5–10 s, 256 GB always) | torch full | **unchanged** (the owner's Mac behaves exactly as before) |
 | Auto, it does not fit (64 GB and below; 128 GB for 15 s clips) | torch `stream` plan | **`mlx-q8`** |
 | On (any Mac) | torch `stream` | `mlx-q8` (how it is tested on a big Mac; no new UI) |
-| MLX can't start (mlx missing, the vendored code fails to import) | — | torch `stream`, with the stage "Loading model · low-memory mode (the faster engine could not start, using the slower one)"; `memory.MLX_VIDEO` turns False, so later clips and the queue's memory wait use the torch plan too |
+| MLX can't start (mlx missing, the vendored code fails to import, preparing the files or building the pipelines raises) | — | torch `stream`, with the stage "Loading model · using the slower low-memory engine"; `memory.MLX_VIDEO` turns False, so later clips and the queue's memory wait use the torch plan too. Stop while preparing stops the job (no fallback) |
+| The models drive is too full for the prepared files (`prequant.NoSpace`) | — | torch `stream` for this video only, same stage text, the reason in the log; the next video tries MLX again |
 
 `Model.low_plans` entries can now carry a per-second figure: `("mlx-q8", 7, 0, 0.6)` = 7 GB at 5 s plus 0.6 GB per
 second above (`memory.plan_gb`, used by `low_plan`, `need` and `clip_cap`). When no plan fits, the smallest one is
@@ -561,10 +562,12 @@ prepared files present and the weights in the page cache (first time: + 68 s pre
 |---|---|---|---|---|---|---|---|---|
 | text, 5 s | 16 GB Mac (10.7) | 11 | 5.4 | 8.3 | 9.9 | 6.9 (3.6) | **9.9** | 10.8 / 20.4 / 33.0 / **67 s** |
 | image, 5 s | 16 GB Mac (10.7) | 9 | 6.4 | 9.2 | 10.9 | 7.2 (2.2) | **10.9** | 11.6 / 21.1 / 37.5 / **75 s** |
+| image, 10 s (one clip since `is_long`'s own cap, final code) | 16 GB Mac (10.7) | 0 | 6.4 | 6.3 | 9.7 | 7.2 (2.1) | **9.7** | 24.0 / 54.8 / 80.7 / **171 s** (+ 68 s first-time preparation) |
 | image, 11 s | 16 GB Mac (10.7) | 0 | 6.4 | 6.5 | 10.2 | 7.2 (2.1) | **10.2** | 25.7 / 60.5 / 90.8 / **181 s** |
 | text, 15 s | 16 GB Mac (10.7) | 2 | 5.4 | 5.9 | 11.4 | 7.3 (2.6) | **11.4** | 36.9 / 93.8 / 114.0 / **249 s** |
 | image, 15 s | 16 GB Mac (10.7) | 0 | 6.2 | 7.0 | **12.2** | 7.3 (2.2) | **12.2: does not fit** | 39.0 / 94.8 / 113.4 / **251 s** |
-| text, 5 s | 24 GB Mac (16) | 29 * | 5.7 | 15.2 | 16.7 | 12.4 (8.9) | **16.7** | 10.8 / 20.6 / 24.7 / **60 s** |
+| text, 5 s (re-run, final code) | 24 GB Mac (16) | 24 | 5.4 | 13.2 | 14.8 | 12.3 (8.9) | **14.8** | 10.8 / 20.8 / 25.4 / **61 s** |
+| text, 5 s (first run) | 24 GB Mac (16) | 29 * | 5.7 | 15.2 | 16.7 | 12.4 (8.9) | **16.7** | 10.8 / 20.6 / 24.7 / **60 s** |
 | image, 5 s | 24 GB Mac (16) | 23 | 6.0 | 14.6 | 16.1 | 12.3 (7.5) | **16.1** | 11.3 / 20.9 / 25.9 / **62 s** |
 | text, 15 s | 24 GB Mac (16) | 12 * | 5.8 | 9.8 | 15.3 | 12.4 (8.0) | **15.3** | 38.8 / 108.0 / 106.2 / **257 s** |
 | image, 15 s | 24 GB Mac (16) | 10 * | 6.2 | 10.8 | 16.4 | 12.5 (7.5) | **16.4** | 38.6 / 93.8 / 84.4 / **221 s** |
@@ -573,7 +576,8 @@ prepared files present and the weights in the page cache (first time: + 68 s pre
 
 \* runs before the activation estimate was raised (2.5 → 4.0 → 4.5 GB at 5 s): those filled the budget with more
 resident blocks and overshot it by up to 1.8 GB. The 4.0 runs land 0.1–0.3 GB above the budget; the shipped 4.5
-keeps one 0.39 GB block fewer resident (not re-run). Resident blocks do not change the result: the 16 and 24 GB clips
+keeps one 0.39 GB block fewer resident. Re-run with it (text 5 s at 24 GB): 24 resident, 14.8 GB, 1.2 GB under the
+budget, same time; the 15 s rows were not re-run (each ~4 min). Resident blocks do not change the result: the 16 and 24 GB clips
 are **bit-identical** (same MP4 bytes), as streamed = resident in step 1. Per-second cost at the refine stage
 (0 resident): text 0.49 GB/s, image 0.58 GB/s → `gb_per_s` 0.6.
 
@@ -588,7 +592,7 @@ Earlier settings (2.5 s) are kept in the table for the record.
 | 30 s, 2.5 | 24 GB Mac (16) | 3 × 10.7 s | 15.2 | 16.8 / 17.0 (7 resident) | 17.0: 1.0 over | 473 s |
 | **30 s, 7 (shipped)** | 24 GB Mac (16) | 3 × 10.7 s | 15.0 | 14.1 / 14.3 (0 resident) | **15.0** | **477 s** (clip ~155 s, join 7.5 s) |
 | 20 s, 2.5 (cap 8 s) | 16 GB Mac (10.7) | 3 × 7.3 s | 10.2 | 12.6 / 12.7 (0 resident) | 12.7: 2.0 over | 364 s |
-| **10 s, 7 (shipped, cap 5 s)** | 16 GB Mac (10.7) | 3 × 4 s | 10.1 | 11.0 / 11.1 (0 resident) | **11.1: 0.4 over** | **205 s** |
+| **10 s, 7 (shipped, cap 5 s; since the review fixes a 10 s video is one clip, so this is how a 12 s+ video's clips run)** | 16 GB Mac (10.7) | 3 × 4 s | 10.1 | 11.0 / 11.1 (0 resident) | **11.1: 0.4 over** | **205 s** |
 
 Continuity on the MLX plan holds as on torch (`docs/mlx-video/app-long-30s-joins.jpg`: a frame of each clip, and
 frames 255–259 and 487–491 around the two joins): the same lake, trees and mist, the camera keeps pushing in. Mean
@@ -612,18 +616,22 @@ turning head.
 
 - **24 GB: yes.** Single clips up to 15 s, text and image to video, stay within the job's 16 GB (15.3–16.7 GB process
   peak; 18 GB is what a 24 GB Mac leaves a job), in 60–62 s for 5 s (the torch stream plan: 76 s at 18.2 GB) and
-  221–257 s for 15 s on this GPU. A 30 s long video peaks at 15.0 GB in 8 min. The longest clip becomes **13 s**
-  there (`clip_cap`: a later 15 s clip of a long video would need ~16.6 GB), so a 15 s video is 2 clips and 60 s is
-  5 (as before: 5).
+  221–257 s for 15 s on this GPU. A 30 s long video peaks at 15.0 GB in 8 min. A video up to 15 s is one clip
+  (`clip_cap(later=False)`); a longer one joins clips of up to **13 s** (`clip_cap`: a later 15 s clip of a long
+  video would need ~16.6 GB), so 60 s is 5 clips (as before: 5).
 - **16 GB: yes for 5 s clips, at the edge for longer videos.** A 5 s clip peaks at 9.9 (text) / 10.9 (image) GB
   against the 10.7 GB working set and the 12 GB a 16 GB Mac leaves a job; a single 11 s clip fits (10.2 GB), 15 s
-  does not (12.2). A long video's later clips peak 11.0–11.1 GB even at 4–5 s (0.4 GB over the working set, under
-  12). The app caps the longest clip there at **5 s** (`memory.clip_cap`, its floor: even a later 5 s clip counts as
-  12 s and does not fit), so anything longer than 5 s is joined from ~5 s clips (10 s = 3 clips in 205 s, 60 s = 15).
-  `GET /api/models` reports it as `clip_seconds`; the Video screen and `long_video.plan` follow it. 32 GB and up: 15 s.
-  Shortcut: the cap counts every clip as a long video's later clip, so a single 6–11 s clip, which would fit, is
-  also made of joined clips on 16 GB.
-- Not measured: a real 16 / 24 GB Mac (6–8× slower GPU; reads of ~18 GB per step from its SSD; swap). The first
+  does not (12.2). So a video up to **11 s** is one clip there (`long_video.is_long` uses `clip_cap(model,
+  later=False)`: 7 + 0.6 × 6 = 10.6 GB ≤ 10.7; measured 10 s: 9.7 GB, 171 s, against 205 s for the same 10 s as three
+  joined clips before). A long video's later clips peak 11.0–11.1 GB even at 4–5 s (0.4 GB over the working set,
+  under 12), so a video longer than 11 s is joined from clips of **5 s** (`memory.clip_cap`, its floor: even a later
+  5 s clip counts as 12 s and does not fit): 12 s = 3 clips, 60 s = 15. `GET /api/models` reports both:
+  `single_clip_seconds` (one clip up to this: 11) and `clip_seconds` (the clips of a joined video: 5); the Video
+  screen and `long_video` follow them. The queue waits for a later clip's memory as for a clip `CONDITION_S` longer
+  (`memory.need(later=True)`). 32 GB and up: 15 s for both.
+- Not measured: a real 16 / 24 GB Mac (6–8× slower GPU; the streamed blocks read from its SSD every step: ~15 GB
+  per step with 9–11 of the 48 0.39 GB blocks resident, 18.7 GB with none, ~180 GB for a 5 s Best clip in all,
+  `Model.drive_gb`; swap). The first
   time estimate (`Model.seconds["mlx-q8"]`) scales by GPU cores and is replaced by the Mac's own runs.
 
 ### Risks
@@ -636,7 +644,8 @@ turning head.
   base GPU). 
 - diffusers internals: the pipelines are built without their text encoder and with meta modules; `_execution_device`
   is overridden; an update of diffusers' LTX2 pipelines (e.g. a new use of `self.text_encoder` or `self.vocoder`) can
-  break this path; the torch plan stays as the fallback only for import failures, not for such errors.
+  break this path. Failures while preparing or building the pipelines fall back to the torch plan; one inside the
+  steps or the decode still fails the video.
 - The prepared files (29.6 GB) need room on the models drive; `prequant` checks first and says so.
 
 ## Files and clean-up
@@ -646,5 +655,5 @@ block files (10 + 11 + 19 GB on the internal SSD) were deleted after the runs. T
 Step 2 · text likewise: reference and MLX outputs (~1 GB) and the exported encoder layers (10.8 + 5.7 GB) in the
 scratchpad, deleted after the runs.
 Step 2 · wiring: the runs used a scratch home whose models folder linked to the installed weights (read only); the
-prepared files the app wrote there (30 GB) and every clip were deleted after the runs. The owner's models folder got
+prepared files the app wrote there (30 GB) and every clip were deleted after the runs; the same for the two re-runs after the review fixes (10 s image at 16 GB, 5 s text at 24 GB). The owner's models folder got
 no `mlx-video/` folder. Kept: the two sheets in `docs/mlx-video/` (`app-mlx-vs-torch.jpg`, `app-long-30s-joins.jpg`).

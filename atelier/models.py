@@ -215,15 +215,20 @@ def status(model: Model) -> dict:
     extra = {"size_gb": round(model.size_gb + made / 1e9, 1)} if (made := prepared_bytes(model)) else {}
     if model.clip_seconds:
         extra["clip_seconds"] = clip_cap(model)  # what long_video.plan joins clips of on this Mac
+        extra["single_clip_seconds"] = clip_cap(model, later=False)  # up to this a video is one clip (long_video.is_long)
     return asdict(model) | extra | {"status": p or {"state": "available"}, "update": _updates.get("models", {}).get(model.id),
                                     "low_memory": plan is not None, "estimate_s": estimate(model, plan or "full")}
 
 
 def prepared(model: Model) -> list:
     """Folders the app wrote for this model on first use, next to the models: the MLX video plan's per-layer files
-    (engines/mlx_video/prequant.py: <models>/mlx-video/<model id>-*, ~30 GB for LTX-2.5), and unfinished ones."""
+    (engines/mlx_video/prequant.py: <models>/mlx-video/<part>-<quant>, ~30 GB for LTX-2.5), and unfinished ones."""
+    from .engines.mlx_video.prequant import MODEL_PARTS  # no framework imports
+
     root = config.MODELS / "mlx-video"
-    return sorted([*root.glob(f"{model.id}-*"), *root.glob(f".{model.id}-*.partial")]) if root.is_dir() else []
+    names = {f"{p.name}-{q}" for p in MODEL_PARTS.get(model.id, ()) for q in p.quants}
+    names |= {f".{n}.partial" for n in names}
+    return sorted(f for f in root.iterdir() if f.name in names) if root.is_dir() else []
 
 
 def prepared_bytes(model: Model) -> int:

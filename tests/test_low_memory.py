@@ -94,7 +94,7 @@ def test_the_queue_waits_for_each_clip_of_a_long_video_by_its_own_length(monkeyp
     from atelier import engines, jobs
 
     asked = []
-    monkeypatch.setattr(jobs.memory, "need", lambda model, mp=0, seconds=0: asked.append(round(seconds, 2)) or 0)
+    monkeypatch.setattr(jobs.memory, "need", lambda model, mp=0, seconds=0, later=False: asked.append(round(seconds, 2)) or 0)
     engines._loaded.pop("ltx_video", None)  # not loaded: each first run checks before it loads
     FakeEngine.run = long_clip_engine([])
     try:

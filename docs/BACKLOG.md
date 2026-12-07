@@ -33,7 +33,7 @@ ideas); a design idea that gets picked moves here.
 
 ## Open (from earlier work)
 
-- **Video on 16 / 24 GB Macs through MLX** (2026-12-07, branch mlx-video, [MLX_VIDEO.md](MLX_VIDEO.md) "Step 2 · wiring"): **Done**, simulated on the M5 Ultra: the low-memory video plan is now `mlx-q8` (24 GB: clips up to 13 s, peaks ≤16.7 GB; 16 GB: 5 s clips at ≤10.9 GB, longer videos joined from 5 s clips whose later ones peak 11 GB). Needs one run on a real 16 GB and 24 GB Mac (time, swap, drive-bound reads) to replace the first estimate and confirm the 16 GB edge.
+- **Video on 16 / 24 GB Macs through MLX** (2026-12-07, branch mlx-video, [MLX_VIDEO.md](MLX_VIDEO.md) "Step 2 · wiring"): **Done**, simulated on the M5 Ultra: the low-memory video plan is now `mlx-q8` (24 GB: one clip up to 15 s, joined clips of up to 13 s, peaks ≤16.7 GB; 16 GB: one clip up to 11 s at ≤10.9 GB, longer videos joined from 5 s clips whose later ones peak 11 GB). Needs one run on a real 16 GB and 24 GB Mac (time, swap, drive-bound reads) to replace the first estimate and confirm the 16 GB edge.
 - **Low-memory mode** (24 GB Macs, owner's study request 2026-12-06): **Done** on branch low-memory, simulated on the M5 Ultra ([LOW_MEMORY.md](LOW_MEMORY.md)). Needs one run of each model on a real 24 GB Mac to replace the first time estimates and confirm the 18 GB video peak.
 - **iPhone offline mode**: built (FLUX.2 klein 4B on the phone, loaded in stages), not yet confirmed on the real iPhone. Needs the owner to run one generation on the device.
 - **Design iterations**: pick review notes or ideas on the design canvas; redesigns go next to today's screens.
