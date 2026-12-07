@@ -23,7 +23,7 @@ GB = 2**30
 FORMAT = 1  # bump when an export or a predicate changes what the files hold
 MARGIN = 2 * GB  # left free on the drive after writing
 MANIFEST = "manifest.json"
-STAGE = "Preparing the video model for this Mac (once)"
+STAGE = "Preparing the video model for this Mac (first time only)"
 
 
 def bits(quant: str, layers: int) -> dict:

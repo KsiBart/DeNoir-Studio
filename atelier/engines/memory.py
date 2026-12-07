@@ -136,12 +136,36 @@ def usable() -> int:
     return min(WIRED or int(total * (2 / 3 if total <= 36 * GB else 3 / 4)), total - RESERVE)
 
 
+def _longer(model, seconds: float) -> float:
+    """Seconds of clip above the model's default length (what its peaks were measured at)."""
+    d = model.defaults
+    return max(0.0, seconds - (d["frames"] - 1) / d["fps"]) if seconds and "frames" in d else 0.0
+
+
 def full_need(model, megapixels: float = 0, seconds: float = 0) -> float:
     """GB the full path (all weights on the GPU) takes at its peak: the measured peak plus gb_per_mp above 1 MP, and
     for a video gb_per_s for each second of clip above the model's default length (what peak_gb was measured at)."""
-    d = model.defaults
-    longer = max(0.0, seconds - (d["frames"] - 1) / d["fps"]) if seconds and "frames" in d else 0.0
-    return model.peak_gb + model.gb_per_mp * max(0.0, megapixels - 1) + model.gb_per_s * longer
+    return model.peak_gb + model.gb_per_mp * max(0.0, megapixels - 1) + model.gb_per_s * _longer(model, seconds)
+
+
+def plan_gb(model, plan: str, megapixels: float = 0, seconds: float = 0) -> float:
+    """GB a low-memory plan takes at its peak: (name, peak, gb_per_mp[, gb_per_s]) in model.low_plans."""
+    name, peak, per_mp, *per_s = next(e for e in model.low_plans if e[0] == plan)
+    return peak + per_mp * max(0.0, megapixels - 1) + (per_s[0] if per_s else 0) * _longer(model, seconds)
+
+
+MLX_VIDEO: bool | None = None  # the MLX video path (plans named mlx-*): None until checked; False once it failed to start
+
+
+def mlx_video_ok() -> bool:
+    """Whether the MLX video plans can run here: mlx is installed and its engine has not failed to start in this
+    process (ltx_video falls back to the torch plan then, and memory.need follows)."""
+    global MLX_VIDEO
+    if MLX_VIDEO is None:
+        import importlib.util
+
+        MLX_VIDEO = importlib.util.find_spec("mlx") is not None
+    return MLX_VIDEO
 
 
 def low_plan(model, megapixels: float = 0, extra_gb: float = 0, seconds: float = 0) -> str | None:
@@ -151,14 +175,36 @@ def low_plan(model, megapixels: float = 0, extra_gb: float = 0, seconds: float =
     the plan's peak (an image edit: mlx_image.EDIT_EXTRA_GB).
     seconds: a video clip's length (engines.clip_seconds): a long clip may not fit the full path where a short one does.
     shortcut: need() leaves extra_gb out (the queue does not tell edits apart); a small Mac caps the wait below it.
-    shortcut: a plan's own peak does not grow with the clip's length (only 5 s was measured streamed); measure it if a long streamed clip runs out"""
-    if not model.low_plans or (choice := config.settings()["low_memory"]) == "off":
+    A plan's peak grows with the clip's length by its gb_per_s (MLX video: measured at 5 and 15 s; the torch stream
+    plan: 5 s only, so none)."""
+    plans = [e[0] for e in model.low_plans if not e[0].startswith("mlx") or mlx_video_ok()]
+    if not plans or (choice := config.settings()["low_memory"]) == "off":
         return None
     room = usable()
     if choice == "auto" and full_need(model, megapixels, seconds) * GB <= room:
         return None
-    sizes = [(name, peak + extra_gb + per * max(0.0, megapixels - 1)) for name, peak, per in model.low_plans]
-    return next((name for name, gb in sizes if gb * GB <= room), sizes[-1][0])
+    sizes = [(name, plan_gb(model, name, megapixels, seconds) + extra_gb) for name in plans]
+    return next((name for name, gb in sizes if gb * GB <= room), min(sizes, key=lambda x: x[1])[0])
+
+
+CONDITION_S = 7  # a long video's later clips also carry the previous clip's last second and the anchor: their peak is
+# that of a clip this much longer (MLX plan, 2026-12-07: a later 7.3 s clip peaked 12.7 GB with no block resident, 4.3 GB
+# over an unconditioned one; at 10.7 s ~4 GB over)
+
+
+def clip_cap(model) -> float:
+    """The longest single clip on this Mac: model.clip_seconds, or fewer whole seconds (not below the 5 s its peaks
+    were measured at) where the low-memory plan that clip runs with grows past what a job may hold (usable), counted
+    as a long video's later clip (CONDITION_S). A longer video is then joined from more, shorter clips
+    (long_video.plan); GET /api/models reports this value.
+    shortcut: every clip is counted as a later clip, so on 16 GB a single 6-11 s clip (which fits) is joined from 5 s
+    clips too; give is_long its own unconditioned cap if that costs too much time there."""
+    longest = model.clip_seconds
+    plan = low_plan(model, seconds=longest) if longest else None
+    gb = lambda s: plan_gb(model, plan, seconds=s + CONDITION_S)  # noqa: E731
+    while plan and longest > 5 and gb(longest) * GB > usable() and gb(longest - 1) < gb(longest):  # only where shorter helps
+        longest -= 1
+    return longest
 
 
 def need(model, megapixels: float = 0, seconds: float = 0) -> int:
@@ -169,8 +215,7 @@ def need(model, megapixels: float = 0, seconds: float = 0) -> int:
     total = psutil.virtual_memory().total
     gb = full_need(model, megapixels, seconds)
     if plan := low_plan(model, megapixels, seconds=seconds):
-        peak, per = next((p, q) for name, p, q in model.low_plans if name == plan)
-        gb = peak + per * max(0.0, megapixels - 1)
+        gb = plan_gb(model, plan, megapixels, seconds)
     cap = total // 2 - RESERVE if total >= 64 * GB else total - 2 * RESERVE
     return max(0, min(math.ceil(gb) * GB, cap))
 

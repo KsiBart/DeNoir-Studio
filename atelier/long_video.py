@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 
 from . import config, engines
+from .engines.memory import clip_cap  # the longest clip on this Mac: Model.clip_seconds, shorter where memory is small
 
 LONGEST_SECONDS = 90  # the longest video the app makes
 
@@ -70,7 +71,7 @@ def plan(frames: int, fps: float, clip_seconds: float) -> list[int]:
 
 
 def is_long(model, params: dict) -> bool:
-    return bool(model.clip_seconds) and len(plan(int(params.get("frames") or 0), float(params.get("fps") or 24), model.clip_seconds)) > 1
+    return bool(model.clip_seconds) and len(plan(int(params.get("frames") or 0), float(params.get("fps") or 24), clip_cap(model))) > 1
 
 
 def run(job, model, params: dict, clip, progress) -> list[Path]:
@@ -79,7 +80,7 @@ def run(job, model, params: dict, clip, progress) -> list[Path]:
     from .jobs import Cancelled, friendly_error  # jobs imports this module
 
     fps = float(params.get("fps") or model.defaults.get("fps", 24))
-    lengths = plan(int(params["frames"]), fps, model.clip_seconds)
+    lengths = plan(int(params["frames"]), fps, clip_cap(model))
     n = len(lengths)
     seed = int(params["seed"]) if params.get("seed") not in (None, "", -1) else random.randrange(2**31)
     job.params["seed"] = params["seed"] = seed  # every clip the same: the scene keeps its look

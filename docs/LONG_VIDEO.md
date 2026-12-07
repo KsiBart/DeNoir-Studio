@@ -18,7 +18,7 @@ rows in `ui/js/views/video.js`. Continuity (one shot, not clips): see [Continuit
 
 ## How it is made
 
-- `plan()`: the fewest clips of up to `clip_seconds` (15 s for LTX-2.5), each 8n + 1 frames; every later clip repeats
+- `plan()`: the fewest clips of up to `clip_seconds` (15 s for LTX-2.5; on Macs where the low-memory MLX plan would not fit that, `memory.clip_cap`: 13 s on 24 GB, 5 s on 16 GB, see MLX_VIDEO.md "Step 2 · wiring"), each 8n + 1 frames; every later clip repeats
   the last second of the one before (`engines.overlap`: 25 frames at 24 fps), so 20 s = 249 + 257 frames,
   30 s = 3 × 257, 45 s = 4 × 289, 60 s = 3 × 305 + 2 × 313, 90 s = 6 × 329 + 337 (about 10-14 s a clip).
 - Every clip runs through LTX's condition pipeline with the same seed, shape, mode and negative prompt. Clip 1 starts

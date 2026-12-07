@@ -227,6 +227,12 @@ def decode_video(dec: VideoDecoder, latents: torch.Tensor, cache_gb: float = CAC
             yield _frames(t)
 
 
+def first_frame(dec: VideoDecoder, latents: torch.Tensor) -> np.ndarray:
+    """The first latent frame alone, decoded in one piece (no tiles): a uint8 [H, W, 3] picture, the draft preview."""
+    with _cache():
+        return _frames(_forward(dec, to_mx(latents[:1, :, :1])))[0].numpy()
+
+
 # --- audio VAE decoder + vocoder ----------------------------------------------------------------------------------
 
 def load_audio_decoder(folder: Path, dtype=mx.float32) -> AudioVAEDecoder:

@@ -1078,7 +1078,7 @@ def test_waiting_for_memory_gives_up_with_a_clear_message(mac, monkeypatch):
 
 def test_memory_need_is_the_measured_peak_but_never_more_than_a_quiet_mac_has(monkeypatch):
     monkeypatch.setattr(memory, "RESERVE", 16 * GB)
-    for total, gb in ((256, 72), (64, 16), (32, 0)):
+    for total, gb in ((256, 72), (64, 7), (32, 0)):  # 64 GB: the MLX low-memory plan's 7 GB
         monkeypatch.setattr(memory.psutil, "virtual_memory", lambda t=total: types.SimpleNamespace(total=t * GB))
         assert real_need(models.BY_ID["ltx-2.5"]) == gb * GB
 

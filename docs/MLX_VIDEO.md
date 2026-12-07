@@ -4,8 +4,11 @@ Question (owner-approved test): can the video model's denoising transformer run 
 so a video fits a 16 GB Mac (~10 GB for the job) and runs comfortably on 24 GB? Today the full path peaks at 80 GB
 for 5 s and the streamed low-memory path at 18.2 GB (docs/LOW_MEMORY.md); diffusers cannot quantize video on Mac.
 
-Code (experiment, **not wired into the app**): `atelier/engines/mlx_video/` (`transformer.py`, `blocks.py`,
-`prequant.py`, `decode.py`, `text.py`), `scripts/mlx_video_bench.py`, `scripts/mlx_video_decode_check.py`,
+**Since 2026-12-07 wired into the app** as the low-memory video plan `mlx-q8` (section "Step 2 · wiring" at the
+end: what changed, measured table, verdict for 16 and 24 GB).
+
+Code: `atelier/engines/mlx_video/` (`transformer.py`, `blocks.py`,
+`prequant.py`, `decode.py`, `text.py`), `engines/ltx_video.py` (the wiring), `scripts/mlx_video_app_check.py`, `scripts/mlx_video_bench.py`, `scripts/mlx_video_decode_check.py`,
 `scripts/mlx_video_text_bench.py`, `scripts/mlx_video_run.sh`, `scripts/mlx_video_compare.py`, `tests/test_mlx_video*.py`.
 Since step 2 the MLX code is vendored (`atelier/engines/mlx_video/vendor/`), no extra dependency.
 
@@ -207,7 +210,7 @@ when the manifest matches and every file has its recorded size; otherwise it is 
 of this model made from other weights and `.partial` leftovers are removed, then free space is checked (bf16 size ×
 0.55 / 0.30 / 0.34 + 2 GB) with a sentence for people if it is short. Writing goes to `.<name>.partial/`, the
 manifest last, then one rename; any exception (Cancelled from `progress`, a crash, a full disk) removes the partial
-folder. `progress(fraction, "Preparing the video model for this Mac (once)")` after every block. Mixed = Strata #1
+folder. `progress(fraction, "Preparing the video model for this Mac (first time only)")` after every block. Mixed = Strata #1
 (`transformer.predicate`: 4-bit middle blocks, 8-bit first/last two, bf16 top level). One writer at a time
 (shortcut noted in the code: the app runs one video job at a time).
 
@@ -492,9 +495,156 @@ run read cold took 22–32 s from the USB models drive.
   in the code).
 - Not measured: a real 16 / 24 GB Mac (drive-bound reads, swap), and the encode inside a full MLX clip.
 
+## Step 2 · wiring (2026-12-07)
+
+The MLX parts are now the app's low-memory video engine. Code: `engines/ltx_video.py` (`_mlx_start`, `_mlx_pipes`,
+`_clip_mlx`, `draft_preview_mlx`), `engines/memory.py` (`plan_gb`, `mlx_video_ok`, `clip_cap`, `CONDITION_S`),
+`models.py` (LTX-2.5's `low_plans`, `prepared`), `long_video.py` (clips follow `clip_cap`),
+`decode.first_frame`; tests `tests/test_video_plans.py` (+ updated `test_low_memory.py`); measured with
+`scripts/mlx_video_app_check.py` (the real `Engine.run` / `long_video.run` on a simulated 16 / 24 GB Mac).
+
+### Which engine runs
+
+| Mac / setting | Before | Now |
+|---|---|---|
+| Low-memory mode Auto, the torch full path fits (`full_need` ≤ `memory.usable`: 128 GB+ for 5–10 s, 256 GB always) | torch full | **unchanged** (the owner's Mac behaves exactly as before) |
+| Auto, it does not fit (64 GB and below; 128 GB for 15 s clips) | torch `stream` plan | **`mlx-q8`** |
+| On (any Mac) | torch `stream` | `mlx-q8` (how it is tested on a big Mac; no new UI) |
+| MLX can't start (mlx missing, the vendored code fails to import) | — | torch `stream`, with the stage "Loading model · low-memory mode (the faster engine could not start, using the slower one)"; `memory.MLX_VIDEO` turns False, so later clips and the queue's memory wait use the torch plan too |
+
+`Model.low_plans` entries can now carry a per-second figure: `("mlx-q8", 7, 0, 0.6)` = 7 GB at 5 s plus 0.6 GB per
+second above (`memory.plan_gb`, used by `low_plan`, `need` and `clip_cap`). When no plan fits, the smallest one is
+taken (it used to be the last one, which was the smallest until now).
+
+### One clip on the MLX plan
+
+1. **Prepared files** (first stage, first time only): `prequant.ensure` for the transformer blocks (18.8 GB) and the
+   text encoder layers (10.8 GB) into `<models>/mlx-video/`. Stage: "Preparing the video model for this Mac (first
+   time only) · 40%". Cancel removes the half-written folder. Later jobs: a manifest check, no reads. Measured: 68 s
+   for both, the installed weights read cold from the USB models drive.
+2. **Pipelines without weights** (`_mlx_pipes`): diffusers' LTX2 / image-to-video / condition pipelines built on the
+   meta device (`_on_mps` pins their device), with no text encoder, vocoder, upsampler or tokenizer. The VAEs keep
+   only their latent statistics; the video VAE's encoder (0.6 GB, torch) loads only when a clip starts from
+   pictures (start image, a long video's tail and anchor). `image_crf=18` / `crf=18` passed explicitly (no Gemma
+   config for diffusers to read it off; it would use 33).
+3. **Prompt once per clip** (`text.encode(..., "q8", folder)`, both stages reuse it; never 4-bit), then the freed
+   Metal memory is waited for (`_settle`, ~3 s) before the transformer loads. The connectors' forward returns the
+   result; `prompt_embeds` / mask go in as placeholders, `prompt` / `negative_prompt` are not passed (unguided).
+4. **Transformer**: `blocks.Streamer` from the 8-bit files; blocks resident = what the job's budget
+   (`memory.cap_mlx`) holds beside the process, the activations (`ACTIVATIONS_GB` = 4.5 GB at 5 s of 1280×704 + 0.6
+   per second, + `CONDITION_S` = 7 s for a long video's later clip) and 3 blocks in flight; wired. MLX cache 1 GB
+   during the steps.
+5. **Both stages `output_type="latent"`**; draft preview = the first latent frame through the MLX decoder (loaded
+   and freed for it); `decode.upsample` with the upsampler loaded for that step only.
+6. **Decode**: streamer and prompt freed and `mx.clear_cache()` first; sound first (audio VAE + vocoder on MLX,
+   float32, freed), then `decode_video` chunk by chunk straight into `encode_video`, with progress "Decoding video ·
+   40%" and Cancel between chunks, the last 25 frames kept for a long video's tail. The decoder's cache is what the
+   budget has left after the decoder's own 5.5 GB (16 GB budget: 2.1–3.6 GB, 24 GB: 6.4–8.9 GB, a big Mac
+   unbounded in practice), so big Macs are not 4× slower.
+7. **A cancelled or failed encode deletes the partial MP4** (`_removed_on_failure`, also on the torch path).
+
+The text encoder, connectors, transformer, upsampler, VAE decoder, audio VAE and vocoder never load on torch on this
+plan. The prepared files count in the model's size (`GET /api/models` `size_gb`, the disk summary) and are deleted
+with the model (`models.prepared`, `models.remove`).
+
+### Measured (M5 Ultra, budgets simulated as `memory.usable` / MLX limit / MPS fraction = 2/3 of the RAM)
+
+Baseline (Python, torch, the app's server modules, MLX imported, the weightless pipelines): **0.37 GB**; with the
+torch VAE encoder for image to video **0.97 GB**. So the baseline does not decide 16 GB; the refine stage does.
+
+1280×704, 24 fps, Best (two-stage), seed 7, fictional scenes: text to video "a red wooden fishing boat beside an
+empty pier at dawn", image to video from the app's example `start-1.jpg` (forest lake, no people). Peak = process
+physical footprint (all of Python, torch and MLX), sampled every 0.1 s, per progress stage. Time = whole job with the
+prepared files present and the weights in the page cache (first time: + 68 s preparation).
+
+| Clip | Budget (job's GB) | Resident blocks | Prompt | Draft | Refine | Decode (cache) | **Peak** | Time: draft / refine / decode / **total** |
+|---|---|---|---|---|---|---|---|---|
+| text, 5 s | 16 GB Mac (10.7) | 11 | 5.4 | 8.3 | 9.9 | 6.9 (3.6) | **9.9** | 10.8 / 20.4 / 33.0 / **67 s** |
+| image, 5 s | 16 GB Mac (10.7) | 9 | 6.4 | 9.2 | 10.9 | 7.2 (2.2) | **10.9** | 11.6 / 21.1 / 37.5 / **75 s** |
+| image, 11 s | 16 GB Mac (10.7) | 0 | 6.4 | 6.5 | 10.2 | 7.2 (2.1) | **10.2** | 25.7 / 60.5 / 90.8 / **181 s** |
+| text, 15 s | 16 GB Mac (10.7) | 2 | 5.4 | 5.9 | 11.4 | 7.3 (2.6) | **11.4** | 36.9 / 93.8 / 114.0 / **249 s** |
+| image, 15 s | 16 GB Mac (10.7) | 0 | 6.2 | 7.0 | **12.2** | 7.3 (2.2) | **12.2: does not fit** | 39.0 / 94.8 / 113.4 / **251 s** |
+| text, 5 s | 24 GB Mac (16) | 29 * | 5.7 | 15.2 | 16.7 | 12.4 (8.9) | **16.7** | 10.8 / 20.6 / 24.7 / **60 s** |
+| image, 5 s | 24 GB Mac (16) | 23 | 6.0 | 14.6 | 16.1 | 12.3 (7.5) | **16.1** | 11.3 / 20.9 / 25.9 / **62 s** |
+| text, 15 s | 24 GB Mac (16) | 12 * | 5.8 | 9.8 | 15.3 | 12.4 (8.0) | **15.3** | 38.8 / 108.0 / 106.2 / **257 s** |
+| image, 15 s | 24 GB Mac (16) | 10 * | 6.2 | 10.8 | 16.4 | 12.5 (7.5) | **16.4** | 38.6 / 93.8 / 84.4 / **221 s** |
+| torch full (app today), image, 5 s | 256 GB | — | — | 72.6 | 78.6 | 72.6 | **78.6** | 13.0 / 28.1 (+9.7 upsample) / 1.2 / **52 s + 53 s load** |
+| torch `stream` (before), text, 5 s (LOW_MEMORY.md) | 24 GB Mac (16) | — | | | | | 18.2 | **76 s** |
+
+\* runs before the activation estimate was raised (2.5 → 4.0 → 4.5 GB at 5 s): those filled the budget with more
+resident blocks and overshot it by up to 1.8 GB. The 4.0 runs land 0.1–0.3 GB above the budget; the shipped 4.5
+keeps one 0.39 GB block fewer resident (not re-run). Resident blocks do not change the result: the 16 and 24 GB clips
+are **bit-identical** (same MP4 bytes), as streamed = resident in step 1. Per-second cost at the refine stage
+(0 resident): text 0.49 GB/s, image 0.58 GB/s → `gb_per_s` 0.6.
+
+Long video (`long_video.run` on the MLX plan, image to video, same start picture and seed). A long video's later
+clips carry the previous clip's last second and the anchor picture: they peak ~4 GB above a first clip of the same
+length with no block resident, so `memory.CONDITION_S` = 7 s is added for them (resident blocks and `clip_cap`).
+Earlier settings (2.5 s) are kept in the table for the record.
+
+| Video | Budget | Clips | Clip 1 refine | Later clips refine | **Peak** | Time |
+|---|---|---|---|---|---|---|
+| 30 s, `CONDITION_S` 0 (first try) | 24 GB Mac (16) | 3 × 10.7 s | 15.3 (13 resident) | 17.5 / 17.6 (9 resident) | 17.6: 1.6 over | 475 s |
+| 30 s, 2.5 | 24 GB Mac (16) | 3 × 10.7 s | 15.2 | 16.8 / 17.0 (7 resident) | 17.0: 1.0 over | 473 s |
+| **30 s, 7 (shipped)** | 24 GB Mac (16) | 3 × 10.7 s | 15.0 | 14.1 / 14.3 (0 resident) | **15.0** | **477 s** (clip ~155 s, join 7.5 s) |
+| 20 s, 2.5 (cap 8 s) | 16 GB Mac (10.7) | 3 × 7.3 s | 10.2 | 12.6 / 12.7 (0 resident) | 12.7: 2.0 over | 364 s |
+| **10 s, 7 (shipped, cap 5 s)** | 16 GB Mac (10.7) | 3 × 4 s | 10.1 | 11.0 / 11.1 (0 resident) | **11.1: 0.4 over** | **205 s** |
+
+Continuity on the MLX plan holds as on torch (`docs/mlx-video/app-long-30s-joins.jpg`: a frame of each clip, and
+frames 255–259 and 487–491 around the two joins): the same lake, trees and mist, the camera keeps pushing in. Mean
+absolute change between consecutive frames at the joins 1.2–1.6 (of 255), against a median of 1.5 and a maximum of
+2.8 over the whole 30 s: no jump. Joined length 30.04 s (721 frames).
+
+### MLX against the torch path (same seed, image to video 5 s)
+
+`docs/mlx-video/app-mlx-vs-torch.jpg` (frames 0 / 30 / 60 / 90 / 120; torch full, MLX at 24 GB, MLX at 16 GB).
+
+| | PSNR per frame, mean (min) | SSIM luma, mean (min) | audio correlation | loudness |
+|---|---|---|---|---|
+| MLX q8 vs torch full | 31.7 dB (28.0) | 0.958 (0.938) | 0.72 | +0.2 dB |
+| MLX at 16 GB vs at 24 GB | identical (∞) | 1.000 | 1.00 | 0 |
+
+By eye: the same lake, trees, mist and slow push-in in every frame; the MLX clip's mist is a touch lighter in the
+far trees. Closer than step 1's ferry clip (23 dB): a calm scene amplifies the kernels' bf16 rounding less than a
+turning head.
+
+### Verdict
+
+- **24 GB: yes.** Single clips up to 15 s, text and image to video, stay within the job's 16 GB (15.3–16.7 GB process
+  peak; 18 GB is what a 24 GB Mac leaves a job), in 60–62 s for 5 s (the torch stream plan: 76 s at 18.2 GB) and
+  221–257 s for 15 s on this GPU. A 30 s long video peaks at 15.0 GB in 8 min. The longest clip becomes **13 s**
+  there (`clip_cap`: a later 15 s clip of a long video would need ~16.6 GB), so a 15 s video is 2 clips and 60 s is
+  5 (as before: 5).
+- **16 GB: yes for 5 s clips, at the edge for longer videos.** A 5 s clip peaks at 9.9 (text) / 10.9 (image) GB
+  against the 10.7 GB working set and the 12 GB a 16 GB Mac leaves a job; a single 11 s clip fits (10.2 GB), 15 s
+  does not (12.2). A long video's later clips peak 11.0–11.1 GB even at 4–5 s (0.4 GB over the working set, under
+  12). The app caps the longest clip there at **5 s** (`memory.clip_cap`, its floor: even a later 5 s clip counts as
+  12 s and does not fit), so anything longer than 5 s is joined from ~5 s clips (10 s = 3 clips in 205 s, 60 s = 15).
+  `GET /api/models` reports it as `clip_seconds`; the Video screen and `long_video.plan` follow it. 32 GB and up: 15 s.
+  Shortcut: the cap counts every clip as a long video's later clip, so a single 6–11 s clip, which would fit, is
+  also made of joined clips on 16 GB.
+- Not measured: a real 16 / 24 GB Mac (6–8× slower GPU; reads of ~18 GB per step from its SSD; swap). The first
+  time estimate (`Model.seconds["mlx-q8"]`) scales by GPU cores and is replaced by the Mac's own runs.
+
+### Risks
+
+- The 16 GB peaks sit at the working set (±0.3 GB). macOS treats it as a guide, and other apps share the 16 GB: a
+  browser with many tabs may push the Mac into swap. Lowering `ACTIVATIONS_GB` would buy speed on 24 GB, never do it
+  for 16.
+- Activations are estimated, not measured per job: a shape far from 1280×704 scales by pixels only.
+- The decode is the slowest stage on small budgets (2 GB cache: ~7.5 s per second of clip here, 6–8× that on a
+  base GPU). 
+- diffusers internals: the pipelines are built without their text encoder and with meta modules; `_execution_device`
+  is overridden; an update of diffusers' LTX2 pipelines (e.g. a new use of `self.text_encoder` or `self.vocoder`) can
+  break this path; the torch plan stays as the fallback only for import failures, not for such errors.
+- The prepared files (29.6 GB) need room on the models drive; `prequant` checks first and says so.
+
 ## Files and clean-up
 
 Step 2 wrote latents, frames and clips (≈2.5 GB) to the scratchpad and deleted them after the runs. The experiment wrote only to the scratchpad: captured inputs (35 MB), clips and logs. The temporary pre-quantized
 block files (10 + 11 + 19 GB on the internal SSD) were deleted after the runs. The installed model was only read.
 Step 2 · text likewise: reference and MLX outputs (~1 GB) and the exported encoder layers (10.8 + 5.7 GB) in the
 scratchpad, deleted after the runs.
+Step 2 · wiring: the runs used a scratch home whose models folder linked to the installed weights (read only); the
+prepared files the app wrote there (30 GB) and every clip were deleted after the runs. The owner's models folder got
+no `mlx-video/` folder. Kept: the two sheets in `docs/mlx-video/` (`app-mlx-vs-torch.jpg`, `app-long-30s-joins.jpg`).

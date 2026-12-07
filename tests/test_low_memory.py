@@ -28,7 +28,7 @@ def test_auto_keeps_the_full_path_where_it_fits_and_picks_the_best_plan_that_fit
     mac(monkeypatch, 256)
     assert memory.low_plan(qwen) is None and memory.low_plan(ltx) is None
     mac(monkeypatch, 64)  # 48 GB for a job: the image's 48 GB fits, the video's 72 does not
-    assert memory.low_plan(qwen) is None and memory.low_plan(ltx) == "stream"
+    assert memory.low_plan(qwen) is None and memory.low_plan(ltx) == "mlx-q8"
     mac(monkeypatch, 24)  # 16 GB: 8-bit transformer (14 GB)
     assert memory.low_plan(qwen) == "q8" and memory.low_plan(qwen, 4.2) == "q8"
     mac(monkeypatch, 16)  # 10.7 GB: the transformer is streamed too
@@ -48,12 +48,12 @@ def test_on_and_off_override_auto(monkeypatch):
 
 def test_a_small_mac_waits_for_the_low_memory_peak(monkeypatch):
     qwen, ltx = models.BY_ID["qwen-image-2.1"], models.BY_ID["ltx-2.5"]
-    mac(monkeypatch, 32)  # 21 GB for a job: q8 for images, streaming for video
+    mac(monkeypatch, 32)  # 21 GB for a job: q8 for images, the MLX plan for video
     assert real_need(qwen) == 14 * GB
     assert real_need(qwen, 2048 * 2048 / 1e6) == 15 * GB  # 14 + 0.3 x 3.2, rounded up
-    assert real_need(ltx) == 16 * GB  # its 18 GB capped at what a quiet 32 GB Mac has (32 - 2 x 8)
+    assert real_need(ltx) == 7 * GB  # the MLX plan at 5 s
     mac(monkeypatch, 24)  # a quiet 24 GB Mac has 12 GB: a job waits for that much, not for more than it can ever get
-    assert real_need(qwen) == real_need(ltx) == 12 * GB
+    assert real_need(qwen) == 12 * GB and real_need(ltx) == 7 * GB
     mac(monkeypatch, 16)
     assert real_need(qwen) == 8 * GB  # the stream plan's 7.5, rounded up
 
@@ -84,9 +84,9 @@ def test_a_longer_clip_needs_more_memory(monkeypatch):
     assert memory.full_need(qwen, 0, 15) == memory.full_need(qwen)  # images have no length
     mac(monkeypatch, 256)
     assert real_need(ltx, 0, 15) == 100 * GB and real_need(ltx, 0, 3) == 72 * GB
-    mac(monkeypatch, 128)  # 96 GB for a job: a 10 s clip runs on the full path, a 15 s clip streams
-    assert memory.low_plan(ltx, seconds=10) is None and memory.low_plan(ltx, seconds=15) == "stream"
-    assert real_need(ltx, 0, 15) == 18 * GB  # the plan's own peak (not measured per length)
+    mac(monkeypatch, 128)  # 96 GB for a job: a 10 s clip runs on the full path, a 15 s clip on the MLX plan
+    assert memory.low_plan(ltx, seconds=10) is None and memory.low_plan(ltx, seconds=15) == "mlx-q8"
+    assert real_need(ltx, 0, 15) == 13 * GB  # the plan's 7 GB at 5 s + 0.6 GB per second above
 
 
 def test_the_queue_waits_for_each_clip_of_a_long_video_by_its_own_length(monkeypatch):

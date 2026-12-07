@@ -92,9 +92,13 @@ CATALOG: list[Model] = [
         peak_gb=72,
         # low-memory mode, 2026-12-06: text encoder, connectors and transformer read block by block, 5 s at 1280x704:
         # 18.2 GB in the app (MPS capped at 16 GB, next block read ahead), frames identical to the full path
-        low_plans=(("stream", 18, 0),),
-        seconds={"full": {"best": 51, "fast": 77}, "stream": {"best": 76, "fast": 85}},  # fast: 115 measured without read-ahead
-        drive_gb={"stream": {"best": 470, "fast": 328}},
+        # mlx-q8 (docs/MLX_VIDEO.md, 2026-12-07; picked first where MLX runs): MLX text encoder, 8-bit transformer read
+        # block by block from files prepared on first use, MLX decode. Process peak with no block resident: 6.9 GB at
+        # 5 s, +0.58 GB per second (refine stage, image to video); the engine fills the rest of the budget with blocks
+        low_plans=(("mlx-q8", 7, 0, 0.6), ("stream", 18, 0)),
+        seconds={"full": {"best": 51, "fast": 77}, "stream": {"best": 76, "fast": 85},  # fast: 115 measured without read-ahead
+                 "mlx-q8": {"best": 62, "fast": 85}},  # best measured at a 24 GB budget; fast estimated (8 full-size steps)
+        drive_gb={"stream": {"best": 470, "fast": 328}, "mlx-q8": {"best": 180, "fast": 135}},  # text 17 + ~38 streamed blocks x 0.39 GB per pass
         ignore=("transformer_full/*", "*distilled-lora*", "prompt_enhancer/*", "README.md", ".gitattributes"),
         defaults={"width": 1280, "height": 704, "frames": 121, "fps": 24},
         # one clip up to 15 s (2026-12-06, docs/LONG_VIDEO.md: 1280x704 Best peaked 85 / 88 / 93 / 101 GB at 10 / 12 / 15 / 20 s,
@@ -205,11 +209,25 @@ def status(model: Model) -> dict:
         p = {"state": "installed"}
     elif not p and model.repo and (done := _bytes_in(repo_dir(model) / "blobs")):  # stopped before the app quit: Resume goes on
         p = {"state": "paused", "done": done, "total": int(model.size_gb * 1e9)}
-    from .engines.memory import low_plan  # psutil and config only, no framework
+    from .engines.memory import clip_cap, low_plan  # psutil and config only, no framework
 
     plan = low_plan(model)
-    return asdict(model) | {"status": p or {"state": "available"}, "update": _updates.get("models", {}).get(model.id),
-                            "low_memory": plan is not None, "estimate_s": estimate(model, plan or "full")}
+    extra = {"size_gb": round(model.size_gb + made / 1e9, 1)} if (made := prepared_bytes(model)) else {}
+    if model.clip_seconds:
+        extra["clip_seconds"] = clip_cap(model)  # what long_video.plan joins clips of on this Mac
+    return asdict(model) | extra | {"status": p or {"state": "available"}, "update": _updates.get("models", {}).get(model.id),
+                                    "low_memory": plan is not None, "estimate_s": estimate(model, plan or "full")}
+
+
+def prepared(model: Model) -> list:
+    """Folders the app wrote for this model on first use, next to the models: the MLX video plan's per-layer files
+    (engines/mlx_video/prequant.py: <models>/mlx-video/<model id>-*, ~30 GB for LTX-2.5), and unfinished ones."""
+    root = config.MODELS / "mlx-video"
+    return sorted([*root.glob(f"{model.id}-*"), *root.glob(f".{model.id}-*.partial")]) if root.is_dir() else []
+
+
+def prepared_bytes(model: Model) -> int:
+    return sum(_bytes_in(f) for f in prepared(model))
 
 
 REFERENCE_GPU_CORES = 64  # the Mac Model.seconds were measured on
@@ -246,7 +264,7 @@ def disk() -> dict:
         path = path.parent
     usage = shutil.disk_usage(path)
     return {"free": usage.free, "total": usage.total, "volume": _volume(path),
-            "installed_gb": round(sum(m.size_gb for m in CATALOG if is_installed(m)), 2)}
+            "installed_gb": round(sum(m.size_gb + prepared_bytes(m) / 1e9 for m in CATALOG if is_installed(m)), 2)}
 
 
 def disk_full_text(free: int, need: int) -> str:
@@ -417,14 +435,15 @@ def _discard(model: Model) -> None:
 
 
 def remove(model: Model) -> int:
-    """Delete the model's weights from the Mac -> bytes freed. Not while it downloads."""
+    """Delete the model's weights (and the files the app prepared from them) from the Mac -> bytes freed. Not while it downloads."""
     with _lock:
         if _progress.get(model.id, {}).get("state") == "downloading":
             raise RuntimeError(f"{model.name} is downloading; cancel the download first")
     folder = repo_dir(model)
-    freed = _bytes_in(folder) if folder.exists() else 0
+    freed = (_bytes_in(folder) if folder.exists() else 0) + prepared_bytes(model)
     _marker(model).unlink(missing_ok=True)
-    shutil.rmtree(folder, ignore_errors=True)
+    for f in [folder, *prepared(model)]:  # the files prepared from these weights are of no use without them
+        shutil.rmtree(f, ignore_errors=True)
     with _lock:
         _progress.pop(model.id, None)
     _updates.get("models", {}).pop(model.id, None)
