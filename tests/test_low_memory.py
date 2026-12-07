@@ -125,6 +125,8 @@ def test_upscale_runs_tiled_only_where_4_bit_would_lower_the_factor_below_2(monk
     assert memory.low_plan(seedvr2, 1, least_mp=1) == "tiled"
     assert memory.plan_gb(seedvr2, "tiled", x4) * GB <= memory.usable()
     assert real_need(seedvr2, x2, least_mp=x2) == 8 * GB  # 9.3, capped at what a quiet 16 GB Mac has
+    mac(monkeypatch, 8)  # nothing fits: q4, which stops cleanly with "Not enough free memory" (tiled skips that check)
+    assert memory.low_plan(seedvr2, x2, least_mp=x2) == "q4" and memory.low_plan(seedvr2, x4) == "q4"
     mac(monkeypatch, 64)  # the queue waits for what the engine runs: q4 (capped at 16 GB), not tiled's 11
     assert real_need(seedvr2, x4, least_mp=x2) == 16 * GB and real_need(seedvr2, x4) == 11 * GB
 

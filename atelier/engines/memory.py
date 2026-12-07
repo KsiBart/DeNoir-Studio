@@ -188,6 +188,8 @@ def low_plan(model, megapixels: float = 0, extra_gb: float = 0, seconds: float =
         return None
     sizes = [(name, plan_gb(model, name, megapixels, seconds) + extra_gb) for name in plans]
     pick = next((name for name, gb in sizes if gb * GB <= room), min(sizes, key=lambda x: x[1])[0])
+    if pick == "tiled" and dict(sizes)["tiled"] * GB > room and "q4" in plans:
+        return "q4"  # nothing fits (8 GB Macs): q4 stops cleanly with "Not enough free memory"; tiled skips that check
     if pick == "tiled" and least_mp and (plan_gb(model, "q4", least_mp) + extra_gb) * GB <= room:
         return "q4"  # the engine lowers its factor to the free memory, still ×2 or more
     return pick
