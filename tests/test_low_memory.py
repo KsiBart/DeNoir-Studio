@@ -95,12 +95,15 @@ def test_the_queue_waits_for_each_clip_of_a_long_video_by_its_own_length(monkeyp
     from test_api import FakeEngine, long_clip_engine, orig_run, wait
     from atelier import engines, jobs
 
+    for j in client.get("/api/jobs").json():  # an earlier test's job still queued would ask with its own length
+        if j["state"] in ("queued", "running"):
+            wait(j["id"], timeout=30)
     asked = []
     monkeypatch.setattr(jobs.memory, "need", lambda model, mp=0, seconds=0, later=False, least_mp=0: asked.append(round(seconds, 2)) or 0)
     engines._loaded.pop("ltx_video", None)  # not loaded: each first run checks before it loads
     FakeEngine.run = long_clip_engine([])
     try:
-        j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 45 * 24 + 1, "width": 64, "height": 64}}).json()["id"])
+        j = wait(client.post("/api/jobs", json={"kind": "video", "model": "ltx-2.5", "params": {"prompt": "w", "frames": 45 * 24 + 1, "width": 64, "height": 64}}).json()["id"], timeout=30)
     finally:
         FakeEngine.run = orig_run
     assert j["state"] == "done" and asked and set(asked) == {12.0}  # 4 clips of 12 s (each repeats a second), never 45 s
